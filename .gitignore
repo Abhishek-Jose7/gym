@@ -1,0 +1,30 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Next.js
+apps/web/.next/
+apps/web/out/
+apps/web/public/sw.js
+apps/web/public/sw.js.map
+apps/web/public/swe-worker-*.js
+
+# Cloudflare Workers
+apps/ai-router/.wrangler/
+apps/ai-router/.dev.vars
+
+# Environment variables
+.env
+.env.local
+.env*.local
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Logs & Test coverage
+*.log
+coverage/
+.turbo/

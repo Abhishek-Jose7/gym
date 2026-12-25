@@ -1,0 +1,9 @@
+# Copy to .dev.vars for local wrangler dev (NEVER commit .dev.vars)
+JWT_SECRET="replace-with-a-random-32-plus-character-secret-key"
+GEMINI_KEYS=["your_gemini_key_1","your_gemini_key_2"]
+GROQ_KEYS=["gsk_your_groq_key_1"]
+NVIDIA_KEYS=["nvapi_your_nvidia_key_1"]
+VAAYA_KEYS=["vk_your_vaaya_key_1"]
+OPENROUTER_KEYS=["sk-or-your_openrouter_key_1"]
+ADMIN_TOKEN="change-me-local-admin-token"
+ALLOW_DEV_BYPASS_AUTH="true"

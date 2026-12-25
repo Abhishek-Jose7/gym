@@ -1,0 +1,39 @@
+name = "lockin-api"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+[observability]
+enabled = true
+
+[observability.traces]
+enabled = true
+
+# Unified zero-pause Cloudflare D1 database (Auth + Sync + AI Cooldowns + Caps)
+[[d1_databases]]
+binding = "DB"
+database_name = "lockin-db"
+database_id = "00000000-0000-0000-0000-000000000000"
+
+[ai]
+binding = "AI"
+
+[vars]
+# Comma-separated explicit origin allowlist (replace with your deployed PWA domain)
+ALLOWED_ORIGINS = "http://localhost:3000,https://lockin-pwa.pages.dev"
+# Optional: "true" ONLY for local dev smoke testing without signing in
+ALLOW_DEV_BYPASS_AUTH = "false"
+# Per-user daily AI caps (PRD Section 8.1)
+MAX_MEAL_SCANS_PER_DAY = "12"
+MAX_COACH_CALLS_PER_DAY = "20"
+MAX_VISUALS_PER_DAY = "3"
+# JWT audience claim
+JWT_AUDIENCE = "lockin-app"
+# Secrets set via `wrangler secret put`:
+#   JWT_SECRET          (random 32+ byte secret for HS256 session tokens)
+#   GEMINI_KEYS=["key_a","key_b"]
+#   GROQ_KEYS=["gsk_a","gsk_b"]
+#   NVIDIA_KEYS=["nvapi_a","nvapi_b"]
+#   VAAYA_KEYS=["vk_a"]
+#   OPENROUTER_KEYS=["sk-or-a","sk-or-b"]
+#   ADMIN_TOKEN="..."

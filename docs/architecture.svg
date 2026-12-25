@@ -1,0 +1,94 @@
+
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 440" width="1200" height="440">
+  <defs>
+    <marker id="arrowEm" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#10B981"/>
+    </marker>
+    <marker id="arrowBlue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#38BDF8"/>
+    </marker>
+    <marker id="arrowAmber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#F59E0B"/>
+    </marker>
+  </defs>
+
+  <rect width="1200" height="440" rx="24" fill="#0A0A0A" stroke="#242428" stroke-width="2"/>
+  <text x="48" y="46" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="22" font-weight="800" fill="#F4F4F5">LOCKIN $0/Month Edge Architecture</text>
+  <text x="48" y="69" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="13" fill="#A1A1AA">100% Free-Tier · Zero Secrets on Client · Local-First Speed (&lt;5ms) · Zero-Pause Cloudflare D1 Sync Option</text>
+
+  <!-- Column 1: Client PWA -->
+  <g transform="translate(48, 102)" font-family="Inter, ui-sans-serif, system-ui, sans-serif">
+    <rect x="0" y="0" width="295" height="296" rx="18" fill="#141416" stroke="#10B981" stroke-width="1.6"/>
+    <text x="20" y="30" font-size="11" font-weight="800" fill="#10B981" letter-spacing="1.2">1 · CLIENT PWA (CLOUDFLARE PAGES)</text>
+    <text x="20" y="52" font-size="15" font-weight="700" fill="#F4F4F5">Next.js 16 + Serwist SW</text>
+
+    <rect x="18" y="70" width="259" height="48" rx="10" fill="#0A0A0A" stroke="#242428"/>
+    <text x="32" y="92" font-size="12" font-weight="700" fill="#F4F4F5">Dexie.js (IndexedDB + UUIDv7)</text>
+    <text x="32" y="108" font-size="10" fill="#71717A">910 ExerciseDB · useLiveQuery · &lt;5ms reads</text>
+
+    <rect x="18" y="128" width="259" height="48" rx="10" fill="#0A0A0A" stroke="#242428"/>
+    <text x="32" y="150" font-size="12" font-weight="700" fill="#F4F4F5">Stage 1 Local Engines (0ms · $0)</text>
+    <text x="32" y="166" font-size="10" fill="#71717A">Fatigue Rules · Ranks · EMA TDEE · Plates</text>
+
+    <rect x="18" y="186" width="259" height="48" rx="10" fill="#0A0A0A" stroke="#242428"/>
+    <text x="32" y="208" font-size="12" font-weight="700" fill="#F4F4F5">Canvas WebP + Barcode Scanner</text>
+    <text x="32" y="224" font-size="10" fill="#71717A">≤768px (40–80 KB) · OFF + USDA FDC</text>
+
+    <rect x="18" y="244" width="259" height="36" rx="10" fill="#4C0519" stroke="#F43F5E"/>
+    <text x="147" y="266" text-anchor="middle" font-size="11" font-weight="700" fill="#FDA4AF">🔒 AES-GCM Vault (Never Leaves Device)</text>
+  </g>
+
+  <!-- Column 2: Cloudflare Worker -->
+  <g transform="translate(415, 102)" font-family="Inter, ui-sans-serif, system-ui, sans-serif">
+    <rect x="0" y="0" width="320" height="296" rx="18" fill="#141416" stroke="#F59E0B" stroke-width="1.6"/>
+    <text x="20" y="30" font-size="11" font-weight="800" fill="#F59E0B" letter-spacing="1.2">2 · EDGE GATEWAY (CF WORKER)</text>
+    <text x="20" y="52" font-size="15" font-weight="700" fill="#F4F4F5">100K Req/Day Free · Secrets Safe</text>
+
+    <rect x="18" y="70" width="284" height="44" rx="10" fill="#0A0A0A" stroke="#242428"/>
+    <text x="32" y="90" font-size="12" font-weight="700" fill="#F4F4F5">D1 Auth (PBKDF2 + HS256 JWT)</text>
+    <text x="32" y="105" font-size="10" fill="#71717A">Username/password · zero email server needed</text>
+
+    <rect x="18" y="124" width="284" height="60" rx="10" fill="#0A0A0A" stroke="#F59E0B" stroke-opacity="0.5"/>
+    <text x="32" y="145" font-size="12" font-weight="700" fill="#F59E0B">2D (Key × Model) Waterfall Router</text>
+    <text x="32" y="161" font-size="10" fill="#A1A1AA">Slot Cooldown: provider:keyIdx:modelId</text>
+    <text x="32" y="175" font-size="10" fill="#A1A1AA">Key-Wide Quarantine: provider:keyIdx:*</text>
+
+    <rect x="18" y="194" width="284" height="44" rx="10" fill="#0A0A0A" stroke="#242428"/>
+    <text x="32" y="214" font-size="12" font-weight="700" fill="#38BDF8">LWW Sync API (/api/sync/push &amp; pull)</text>
+    <text x="32" y="229" font-size="10" fill="#71717A">Single Cloudflare stack · zero Supabase</text>
+
+    <rect x="18" y="248" width="284" height="32" rx="10" fill="#0A0A0A" stroke="#242428"/>
+    <text x="160" y="268" text-anchor="middle" font-size="10" font-weight="600" fill="#A1A1AA">TZ Reset Math (PT / IST / UTC) · Zod Strict JSON</text>
+  </g>
+
+  <!-- Column 3: Data + AI Providers -->
+  <g transform="translate(808, 102)" font-family="Inter, ui-sans-serif, system-ui, sans-serif">
+    <!-- D1 Card -->
+    <rect x="0" y="0" width="344" height="114" rx="16" fill="#141416" stroke="#38BDF8" stroke-width="1.6"/>
+    <text x="18" y="26" font-size="11" font-weight="800" fill="#38BDF8" letter-spacing="1.2">3A · CLOUDFLARE D1 (PRIMARY)</text>
+    <text x="18" y="48" font-size="14" font-weight="700" fill="#F4F4F5">5M reads · 100K writes/day · 5 GB</text>
+    <text x="18" y="68" font-size="11" fill="#A1A1AA">✓ Never pauses   ✓ ~1–5ms edge latency</text>
+    <text x="18" y="86" font-size="11" fill="#A1A1AA">✓ Cooldowns · Alerts · User Caps · Sync</text>
+    <text x="18" y="102" font-size="10" fill="#71717A">users · sync_records · zero external DB</text>
+
+    <!-- AI Pool Card -->
+    <rect x="0" y="130" width="344" height="166" rx="16" fill="#141416" stroke="#242428"/>
+    <text x="18" y="156" font-size="11" font-weight="800" fill="#10B981" letter-spacing="1.2">3B · FREE-TIER AI PROVIDER POOL</text>
+    <text x="18" y="179" font-size="11" fill="#F4F4F5">• Google AI Studio  <tspan fill="#71717A">(gemini 3.8 → 3.6 → 3.5-lite)</tspan></text>
+    <text x="18" y="199" font-size="11" fill="#F4F4F5">• Groq              <tspan fill="#71717A">(gpt-oss-20b, llama-4 VL)</tspan></text>
+    <text x="18" y="219" font-size="11" fill="#F4F4F5">• NVIDIA NIM        <tspan fill="#71717A">(nemotron-3.5-super-vl)</tspan></text>
+    <text x="18" y="239" font-size="11" fill="#F4F4F5">• Vaaya             <tspan fill="#71717A">(gpt-oss-120b, IST reset)</tspan></text>
+    <text x="18" y="259" font-size="11" fill="#F4F4F5">• Workers AI        <tspan fill="#71717A">(flux-1-schnell, qwen3.8)</tspan></text>
+    <text x="18" y="279" font-size="11" fill="#F4F4F5">• OpenRouter        <tspan fill="#71717A">(:free universal tail)</tspan></text>
+  </g>
+
+  <!-- Connectors -->
+  <line x1="343" y1="220" x2="413" y2="220" stroke="#10B981" stroke-width="2.5" marker-end="url(#arrowEm)"/>
+  <text x="378" y="209" text-anchor="middle" font-family="Inter, sans-serif" font-size="10" font-weight="700" fill="#10B981">HTTPS + JWT</text>
+
+  <line x1="735" y1="165" x2="805" y2="165" stroke="#38BDF8" stroke-width="2.5" marker-end="url(#arrowBlue)"/>
+  <text x="770" y="154" text-anchor="middle" font-family="Inter, sans-serif" font-size="10" font-weight="700" fill="#38BDF8">D1 Binding</text>
+
+  <line x1="735" y1="295" x2="805" y2="295" stroke="#F59E0B" stroke-width="2.5" marker-end="url(#arrowAmber)"/>
+  <text x="770" y="284" text-anchor="middle" font-family="Inter, sans-serif" font-size="10" font-weight="700" fill="#F59E0B">Waterfall</text>
+</svg>

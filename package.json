@@ -1,0 +1,24 @@
+{
+  "name": "lockin-monorepo",
+  "private": true,
+  "version": "2.0.0",
+  "description": "LOCKIN — Cross-Platform Offline-First Fitness & Nutrition PWA + Multi-Key/Multi-Model AI Router",
+  "scripts": {
+    "dev:web": "pnpm --filter @lockin/web dev",
+    "dev:router": "pnpm --filter @lockin/ai-router dev",
+    "build": "pnpm --filter @lockin/web build && pnpm --filter @lockin/ai-router typecheck",
+    "build:web": "pnpm --filter @lockin/web build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "test:router": "pnpm --filter @lockin/ai-router test",
+    "test:web": "pnpm --filter @lockin/web test",
+    "seed:exercises": "node scripts/build-exercises.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "packageManager": "pnpm@10.14.0",
+  "dependencies": {
+    "rushhour": "^0.1.1"
+  }
+}

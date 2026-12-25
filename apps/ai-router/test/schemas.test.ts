@@ -1,0 +1,67 @@
+import { describe, expect, it } from "vitest";
+import { parseKeyPool, timingSafeEqualStr } from "../src/env";
+import {
+  CoachLiveOutputSchema,
+  extractJsonString,
+  LabelOcrOutputSchema,
+  MealAnalysisOutputSchema,
+  parseAndValidateJson,
+} from "../src/schemas";
+
+describe("Schema parsing & tolerant markdown-fence extraction", () => {
+  it("parses raw JSON, fenced JSON, and JSON wrapped in prose", () => {
+    expect(extractJsonString('{"a":1}')).toBe('{"a":1}');
+    expect(extractJsonString('Here you go:\n```json\n{"a":1}\n```\nEnjoy!')).toBe('{"a":1}');
+    expect(extractJsonString('Result: {"a":1,"b":2} done.')).toBe('{"a":1,"b":2}');
+  });
+
+  it("validates decomposed meal output including hidden oil item", () => {
+    const sample = `\`\`\`json
+    {
+      "is_food": true,
+      "title": "Dal Roti Bowl",
+      "overall_confidence": "medium",
+      "items": [
+        {"name":"Whole Wheat Roti","grams":80,"unit_label":"2 rotis","kcal":240,"protein_g":8,"carbs_g":46,"fat_g":2,"fiber_g":6,"confidence":"high","is_hidden_calorie":false},
+        {"name":"Yellow Dal Tadka","grams":200,"unit_label":"1 bowl","kcal":210,"protein_g":11,"carbs_g":28,"fat_g":6,"fiber_g":7,"confidence":"medium","is_hidden_calorie":false},
+        {"name":"Cooking Ghee / Oil","grams":8,"unit_label":"~1.5 tsp","kcal":72,"protein_g":0,"carbs_g":0,"fat_g":8,"fiber_g":0,"confidence":"low","is_hidden_calorie":true}
+      ]
+    }
+    \`\`\``;
+    const parsed = parseAndValidateJson(sample, MealAnalysisOutputSchema);
+    expect(parsed.is_food).toBe(true);
+    expect(parsed.items).toHaveLength(3);
+    expect(parsed.items.some((i) => i.is_hidden_calorie)).toBe(true);
+  });
+
+  it("handles non-food response cleanly without hallucinating items", () => {
+    const res = parseAndValidateJson(
+      '{"is_food":false,"error_reason":"Photo shows a gym rack, not food","items":[]}',
+      MealAnalysisOutputSchema
+    );
+    expect(res.is_food).toBe(false);
+    expect(res.items).toHaveLength(0);
+  });
+
+  it("validates Label OCR and Coach Live schemas", () => {
+    const ocr = parseAndValidateJson(
+      '{"is_label":true,"product_name":"Whey Isolate","serving_size_g":30,"kcal_per_100g":370,"protein_per_100g":82,"carbs_per_100g":5,"fat_per_100g":2}',
+      LabelOcrOutputSchema
+    );
+    expect(ocr.protein_per_100g).toBe(82);
+
+    const coach = parseAndValidateJson(
+      '{"headline":"Volume cap near","explanation":"You hit 10 chest sets already.","severity":"warn","recommended_swap":null}',
+      CoachLiveOutputSchema
+    );
+    expect(coach.severity).toBe("warn");
+  });
+
+  it("parses JSON array and comma-separated key pools safely", () => {
+    expect(parseKeyPool('["a","b",""]')).toEqual(["a", "b"]);
+    expect(parseKeyPool("k1, k2, 'k3'")).toEqual(["k1", "k2", "k3"]);
+    expect(parseKeyPool("")).toEqual([]);
+    expect(timingSafeEqualStr("secret123", "secret123")).toBe(true);
+    expect(timingSafeEqualStr("secret123", "secret124")).toBe(false);
+  });
+});

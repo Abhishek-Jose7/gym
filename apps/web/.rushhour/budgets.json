@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "routes": {
+    "/": {
+      "dbCalls": 0,
+      "outboundFetches": 2,
+      "sequentialAwaits": 1,
+      "clientComponents": 17,
+      "heavyImports": 0
+    },
+    "/offline": {
+      "dbCalls": 0,
+      "outboundFetches": 0,
+      "sequentialAwaits": 0,
+      "clientComponents": 0,
+      "heavyImports": 0
+    }
+  }
+}

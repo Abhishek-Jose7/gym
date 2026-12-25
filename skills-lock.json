@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "skills": {
+    "rushhour": {
+      "source": "Abhishek-Jose7/rushhour",
+      "sourceType": "github",
+      "skillPath": "skills/rushhour/SKILL.md",
+      "computedHash": "f9fc60d345d25532e54b6c3896d221173d2720742c6a37f58325f4503cf2fd60"
+    }
+  }
+}

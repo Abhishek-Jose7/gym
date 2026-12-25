@@ -1,0 +1,9 @@
+{
+  "expectedUsers": null,
+  "targetRps": null,
+  "scaleNotes": "Set expected users and target RPS before scale-gated advice is enabled.",
+  "scaleGate": {
+    "expectedUsers": 10000,
+    "targetRps": 100
+  }
+}
