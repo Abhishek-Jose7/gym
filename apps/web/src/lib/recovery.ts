@@ -1,4 +1,4 @@
-import type { Exercise, MuscleGroup, WorkoutSet } from "@/types/db";
+import type { Exercise, MuscleGroup, WorkoutSession, WorkoutSet } from "@/types/db";
 import { resolvePrimaryMuscle, resolveSecondaryMuscles } from "./muscles";
 
 export const ALL_MUSCLES: MuscleGroup[] = [
@@ -23,7 +23,6 @@ export const ALL_MUSCLES: MuscleGroup[] = [
   "abs",
 ];
 
-// Baseline full recovery window (hours) after a moderate/hard session
 const BASE_RECOVERY_HOURS: Record<MuscleGroup, number> = {
   quads: 72,
   hamstrings: 72,
@@ -49,23 +48,35 @@ const BASE_RECOVERY_HOURS: Record<MuscleGroup, number> = {
 
 export interface MuscleRecoveryStatus {
   muscle: MuscleGroup;
-  weeklyEffectiveSets: number; // Rolling 7-day effective sets (primary=1.0, secondary=0.5)
-  readinessPct: number; // 0..100
+  weeklyEffectiveSets: number;
+  readinessPct: number;
   hoursSinceLastTrained: number | null;
   status: "ready" | "recovering" | "fatigued";
-  band: "under" | "optimal" | "over"; // Target hypertrophy band: 10–20 sets/wk
+  band: "under" | "optimal" | "over";
 }
 
 /**
  * Computes rolling 7-day effective sets and per-muscle recovery readiness (0–100%).
- * Warm-up sets (`W`) are strictly excluded.
+ * Anchors recovery to session `ended_at` when available so backlogged sessions after
+ * a dead battery compute accurate recovery timing instead of using `created_at`.
  */
 export function computeMuscleRecovery(
   sets: WorkoutSet[],
   exerciseLibrary: Exercise[],
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  sessions?: WorkoutSession[]
 ): Record<MuscleGroup, MuscleRecoveryStatus> {
   const exMap = new Map(exerciseLibrary.map((e) => [e.id, e]));
+  const sessionEndMap = new Map<string, number>();
+  if (sessions) {
+    for (const sess of sessions) {
+      if (sess.ended_at) {
+        const ms = Date.parse(sess.ended_at);
+        if (Number.isFinite(ms)) sessionEndMap.set(sess.id, ms);
+      }
+    }
+  }
+
   const sevenDaysMs = 7 * 86_400_000;
   const cutoff = nowMs - sevenDaysMs;
 
@@ -80,22 +91,20 @@ export function computeMuscleRecovery(
 
   for (const s of sets) {
     if (s.deleted_at || !s.completed_at || s.set_type === "W") continue;
-    const completedMs = Date.parse(s.completed_at);
-    if (!Number.isFinite(completedMs) || completedMs < cutoff) continue;
+    const anchorMs = sessionEndMap.get(s.session_id) ?? Date.parse(s.completed_at);
+    if (!Number.isFinite(anchorMs) || anchorMs < cutoff) continue;
 
     const ex = exMap.get(s.exercise_id);
     if (!ex) continue;
 
-    const hoursAgo = Math.max(0, (nowMs - completedMs) / 3_600_000);
+    const hoursAgo = Math.max(0, (nowMs - anchorMs) / 3_600_000);
     const apply = (muscle: MuscleGroup, weight: number) => {
       weeklySets[muscle] = (weeklySets[muscle] ?? 0) + weight;
-      if (!lastTrainedMs[muscle] || completedMs > lastTrainedMs[muscle]!) {
-        lastTrainedMs[muscle] = completedMs;
+      if (!lastTrainedMs[muscle] || anchorMs > lastTrainedMs[muscle]!) {
+        lastTrainedMs[muscle] = anchorMs;
       }
-      // Fatigue decays linearly from 1.0 down to 0 over BASE_RECOVERY_HOURS
       const windowH = BASE_RECOVERY_HOURS[muscle];
       const residual = Math.max(0, 1 - hoursAgo / windowH);
-      // Each hard working set contributes ~14% fatigue before time decay
       const intensityMult = s.set_type === "F" ? 1.2 : s.set_type === "D" || s.set_type === "M" ? 1.1 : 1.0;
       fatigueAccum[muscle] = (fatigueAccum[muscle] ?? 0) + weight * 14 * intensityMult * residual;
     };
@@ -123,7 +132,6 @@ export function computeMuscleRecovery(
       band: roundedSets < 10 ? "under" : roundedSets <= 20 ? "optimal" : "over",
     };
   }
-  // Aggregate coarse `chest` key as fallback for callers inspecting `recovery.chest`
   const chestHeads = [out.upper_chest, out.mid_chest, out.lower_chest];
   const chestAvgReadiness = Math.round(chestHeads.reduce((a, b) => a + b.readinessPct, 0) / 3);
   const chestMaxSets = Math.max(...chestHeads.map((c) => c.weeklyEffectiveSets));
@@ -131,7 +139,11 @@ export function computeMuscleRecovery(
     muscle: "chest",
     weeklyEffectiveSets: chestMaxSets,
     readinessPct: chestAvgReadiness,
-    hoursSinceLastTrained: chestHeads.map((c) => c.hoursSinceLastTrained).filter((v): v is number => v !== null).sort((a, b) => a - b)[0] ?? null,
+    hoursSinceLastTrained:
+      chestHeads
+        .map((c) => c.hoursSinceLastTrained)
+        .filter((v): v is number => v !== null)
+        .sort((a, b) => a - b)[0] ?? null,
     status: chestAvgReadiness >= 80 ? "ready" : chestAvgReadiness >= 45 ? "recovering" : "fatigued",
     band: chestMaxSets < 10 ? "under" : chestMaxSets <= 20 ? "optimal" : "over",
   };

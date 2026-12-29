@@ -8,7 +8,10 @@ export interface CloudUser {
   username: string;
 }
 
-const DEFAULT_API_URL = process.env.NEXT_PUBLIC_AI_ROUTER_URL?.trim().replace(/\/+$/, "") || "";
+const PRODUCTION_API_URL = "https://lockin-api.spect3rum.workers.dev";
+const DEFAULT_API_URL =
+  process.env.NEXT_PUBLIC_AI_ROUTER_URL?.trim().replace(/\/+$/, "") ||
+  (process.env.NODE_ENV === "production" ? PRODUCTION_API_URL : "");
 
 export function getApiBaseUrl(): string {
   if (typeof window !== "undefined") {
@@ -65,7 +68,7 @@ async function authenticate(
 ): Promise<{ user: CloudUser; token: string }> {
   const baseUrl = getApiBaseUrl();
   if (!baseUrl) {
-    throw new Error("Configure your Cloudflare Worker URL first (Settings → Worker URL).");
+    throw new Error("Cloud backup isn't available right now. You can continue offline.");
   }
   const res = await fetchWithTimeout(
     `${baseUrl}${endpoint}`,

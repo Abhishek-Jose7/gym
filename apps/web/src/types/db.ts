@@ -2,6 +2,8 @@ export type SyncStatus = "pending" | "synced" | "error";
 
 export type GoalType = "cut" | "lean_bulk" | "recomp" | "maintain";
 export type UnitSystem = "kg" | "lb";
+export type DietType = "non_veg" | "eggetarian" | "veg" | "vegan";
+export type ExerciseSchema = "weight_reps" | "reps_only" | "duration_sec" | "weight_duration";
 export type LoadType =
   | "barbell"
   | "dumbbell"
@@ -64,6 +66,8 @@ export interface UserProfile {
   age: number;
   height_cm: number;
   activity_level: "sedentary" | "light" | "moderate" | "active" | "athlete";
+  goal_rate_pct?: number; // e.g. -0.75, -0.5, -0.25, 0, +0.25, +0.5 % bodyweight/wk
+  effort_mode?: "rir" | "rpe"; // Reps left in reserve vs effort out of 10
   kcal_target: number;
   protein_g: number;
   carbs_g: number;
@@ -73,9 +77,25 @@ export interface UserProfile {
   injuries: string[];
   bar_weight_kg: number;
   sound_enabled: boolean;
+  track_creatine?: boolean;
   onboarding_complete: boolean;
   diet_preference: string;
+  diet_type?: DietType;
+  allergies?: string[];
+  weekly_goal_workouts?: number;
+  pause_mode?: boolean;
+  hide_exact_calories?: boolean;
+  adaptive_window_start?: string | null;
+  last_vault_export_at?: string | null;
+  exercise_notes?: Record<string, string>;
   last_tdee_check_date: string | null;
+  last_reeval_date?: string | null;
+  reeval_snooze_until?: string | null;
+  meal_times?: Array<{ id: string; label: string; time: string; enabled: boolean }>;
+  meal_reminders_enabled?: boolean;
+  water_reminders_enabled?: boolean;
+  water_goal_ml?: number;
+  training_goals?: string[];
   sync_status: SyncStatus;
   updated_at: string;
   deleted_at: string | null;
@@ -89,6 +109,7 @@ export interface Exercise {
   secondary_muscles: MuscleGroup[];
   movement_pattern: string;
   load_type: LoadType;
+  metric_schema?: ExerciseSchema;
   is_unilateral: boolean;
   equipment: string;
   category?: string;
@@ -141,14 +162,17 @@ export interface WorkoutSession {
     superset_group_id: string | null;
     rest_sec: number;
     load_type: LoadType;
+    metric_schema?: ExerciseSchema;
     is_unilateral: boolean;
     primary_muscle: MuscleGroup;
     movement_pattern: string;
+    pool_group_id?: string | null;
   }>;
   // Drift-free timestamp-anchored rest timer state
   rest_end_time_ms: number | null;
   rest_duration_sec: number | null;
   started_at: string;
+  last_activity_at?: string | null;
   ended_at: string | null;
   notes: string;
   sync_status: SyncStatus;
@@ -167,9 +191,13 @@ export interface WorkoutSet {
   weight_kg: number; // Canonical kg (for assisted = counterweight stack kg)
   added_weight_kg: number; // For weighted_bw
   reps: number;
+  duration_sec?: number | null;
+  distance_m?: number | null;
   rir: number | null;
   rpe: number | null;
   set_type: SetType;
+  is_spotted?: boolean;
+  pool_group_id?: string | null;
   is_pr: boolean;
   pr_types: Array<"weight" | "reps" | "volume" | "e1rm">;
   completed_at: string | null;
@@ -195,6 +223,10 @@ export interface MealLog {
   fiber_g: number;
   ai_confidence: ConfidenceLevel | null;
   oil_mode: OilMode | null;
+  finished_pct?: number; // 100, 75, 50
+  is_fasting_day?: boolean;
+  detected_image_type?: "plate_photo" | "nutrition_label" | "order_screenshot" | null;
+  client_request_id?: string | null;
   is_saved_staple: boolean;
   sync_status: SyncStatus;
   updated_at: string;
@@ -214,6 +246,7 @@ export interface MealItem {
   fat_g: number;
   fiber_g: number;
   confidence: ConfidenceLevel | null;
+  prep_state?: "cooked" | "raw" | "dry" | "ready";
   is_hidden_calorie: boolean;
   external_food_id: string | null;
   sync_status: SyncStatus;
@@ -235,6 +268,10 @@ export interface BodyMetric {
   arm_cm: number | null;
   thigh_cm: number | null;
   encrypted_photo_key: string | null; // STRICTLY local-only, never leaves device
+  is_outlier?: boolean;
+  outlier_reason?: string | null;
+  is_fasting_day?: boolean;
+  is_rest_day?: boolean; // Planned rest / out-of-town day (never breaks streak or looks missed)
   notes: string;
   sync_status: SyncStatus;
   updated_at: string;

@@ -194,7 +194,7 @@ export function HumanAnatomySvg({
 
     return (
       <div className="flex flex-col items-center w-full">
-        <span className="text-[10px] font-bold tracking-[0.18em] uppercase text-[#71717A] mb-1">
+        <span className="text-[10px] font-bold tracking-[0.18em] uppercase text-[var(--ink-3)] mb-1">
           {side === "front" ? "Anterior (Front)" : "Posterior (Back)"}
         </span>
         <svg
@@ -428,7 +428,7 @@ export function HumanAnatomySvg({
   return (
     <div className="space-y-2.5">
       <div className="flex items-center justify-between gap-2">
-        <div className="inline-flex p-0.5 rounded-lg bg-[#0A0A0A] border border-[#242428] text-[10px] font-semibold">
+        <div className="inline-flex p-0.5 rounded-lg bg-[var(--surface-2)] border border-[var(--border)] text-[10px] font-semibold">
           {(
             [
               ["both", "Front & Back"],
@@ -441,7 +441,7 @@ export function HumanAnatomySvg({
               type="button"
               onClick={() => setView(id)}
               className={`px-2.5 py-1 rounded-md transition ${
-                view === id ? "bg-[#141416] text-[#10B981]" : "text-[#71717A]"
+                view === id ? "glass-card-surface text-[#10B981]" : "text-[var(--ink-3)]"
               }`}
             >
               {lbl}
@@ -449,13 +449,13 @@ export function HumanAnatomySvg({
           ))}
         </div>
         {hoveredLabel && (
-          <span className="text-[10px] text-[#F4F4F5] font-medium truncate">
+          <span className="text-[10px] text-[var(--ink)] font-medium truncate">
             {hoveredLabel}
           </span>
         )}
       </div>
 
-      <div className="p-3 rounded-2xl bg-[#141416] border border-[#242428]">
+      <div className="p-3 rounded-2xl glass-card-surface border border-[var(--border)]">
         {view === "both" ? (
           <div className="grid grid-cols-2 gap-1.5 items-start">
             {renderPanel(frontParts, outlines.front, frontVb, "front", FRONT_CALLOUTS)}
@@ -472,7 +472,7 @@ export function HumanAnatomySvg({
         )}
 
         {/* Quick head switcher chips for Chest & Shoulders */}
-        <div className="flex flex-wrap justify-center gap-1 mt-2.5 pt-2.5 border-t border-[#242428]">
+        <div className="flex flex-wrap justify-center gap-1 mt-2.5 pt-2.5 border-t border-[var(--border)]">
           {(
             [
               ["upper_chest", "Upper Chest"],
@@ -491,7 +491,7 @@ export function HumanAnatomySvg({
                 type="button"
                 onClick={() => onSelectMuscle(m)}
                 className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border transition flex items-center gap-1 ${
-                  active ? "text-[#F4F4F5]" : "text-[#A1A1AA] bg-[#0A0A0A] border-[#242428]"
+                  active ? "text-[var(--ink)]" : "text-[var(--ink-2)] bg-[var(--surface-2)] border-[var(--border)]"
                 }`}
                 style={active ? { borderColor: info.color, backgroundColor: `${info.color}22` } : undefined}
               >

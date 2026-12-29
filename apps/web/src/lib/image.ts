@@ -37,9 +37,9 @@ export async function compressImageForAi(
     dataUrl = canvas.toDataURL("image/jpeg", quality);
   }
 
-  // Iteratively trim quality if base64 payload exceeds ~160 KB (keeps safely <200 KB Worker limit)
-  while (dataUrl.length > 195_000 && quality > 0.4) {
-    quality -= 0.1;
+  // Iteratively trim quality if base64 payload exceeds ~245 KB (keeps safely <280 KB Worker limit)
+  while (dataUrl.length > 245_000 && quality > 0.4) {
+    quality -= 0.08;
     dataUrl = canvas.toDataURL(mimeType, quality);
   }
 

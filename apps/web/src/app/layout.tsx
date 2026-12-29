@@ -1,17 +1,22 @@
 import type { Metadata, Viewport } from "next";
-import { Inter } from "next/font/google";
+import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 
-const inter = Inter({
+const geist = Geist({
   subsets: ["latin"],
-  variable: "--font-inter",
+  variable: "--font-geist",
+  display: "swap",
+});
+
+const geistMono = Geist_Mono({
+  subsets: ["latin"],
+  variable: "--font-geist-mono",
   display: "swap",
 });
 
 export const metadata: Metadata = {
-  title: "LOCKIN — Hypertrophy, AI Spotter & Macro Tracker",
-  description:
-    "Offline-first cross-platform PWA uniting workout logging, real-time AI hypertrophy coaching, and snap-to-macro nutrition tracking.",
+  title: "LOCKIN — Workout & Nutrition Log",
+  description: "Simple offline-first workout tracker, strength ranks, and meal logger.",
   applicationName: "LOCKIN",
   manifest: "/manifest.webmanifest",
   appleWebApp: {
@@ -24,7 +29,6 @@ export const metadata: Metadata = {
       { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
       { url: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },
     ],
-    // Explicit apple-touch-icon takes precedence over manifest icons on iOS Safari
     apple: [{ url: "/icons/apple-touch-icon.png", sizes: "180x180", type: "image/png" }],
   },
 };
@@ -35,9 +39,11 @@ export const viewport: Viewport = {
   maximumScale: 1,
   userScalable: false,
   viewportFit: "cover",
-  themeColor: "#0A0A0A",
+  themeColor: "#000000",
   interactiveWidget: "resizes-content",
 };
+
+const THEME_INIT_SCRIPT = `(function(){try{var t=localStorage.getItem('lockin_theme');var mode=(t==='light')?'light':'dark';document.documentElement.setAttribute('data-theme',mode);document.documentElement.classList.toggle('dark',mode==='dark');var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute('content',mode==='dark'?'#000000':'#F2F2F7');}catch(e){}})();`;
 
 export default function RootLayout({
   children,
@@ -45,15 +51,21 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={`${inter.variable} dark bg-[#0A0A0A]`}>
+    <html
+      lang="en"
+      data-theme="dark"
+      className={`${geist.variable} ${geistMono.variable} dark`}
+      suppressHydrationWarning
+    >
       <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
         <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />
         <meta name="mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
       </head>
-      <body className="font-sans bg-[#0A0A0A] text-[#F4F4F5] antialiased selection:bg-[#10B981]/30">
-        {children}
+      <body className="font-sans bg-[var(--bg)] text-[var(--ink)] antialiased overflow-x-hidden">
+        <div className="min-h-screen">{children}</div>
       </body>
     </html>
   );

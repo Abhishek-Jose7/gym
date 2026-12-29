@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildDemoPhysiqueRanks, computePhysiqueRanks, scoreToRank } from "../src/lib/ranks";
+import { computePhysiqueRanks, scoreToRank } from "../src/lib/ranks";
 import type { Exercise, WorkoutSet } from "../src/types/db";
 
 const LIB: Exercise[] = [
@@ -98,15 +98,91 @@ describe("Gamified Muscle Ranks Engine", () => {
     expect(summary.badges.find((b) => b.id === "first_blood")?.unlocked).toBe(true);
   });
 
-  it("provides a rich demo physique spanning F/E through S tiers including split chest & delt heads", () => {
-    const demo = buildDemoPhysiqueRanks();
-    expect(demo.muscles.mid_chest.tier).toBe("S");
-    expect(demo.muscles.upper_chest.tier).toBe("A");
-    expect(demo.muscles.lower_chest.tier).toBe("B");
-    expect(demo.muscles.front_delts.tier).toBe("A");
-    expect(demo.muscles.side_delts.tier).toBe("B");
-    expect(demo.muscles.rear_delts.tier).toBe("C");
-    expect(demo.muscles.calves.tier).toBe("E");
-    expect(demo.badges.some((b) => b.unlocked)).toBe(true);
+  it("computes real ranks across sex benchmarks with zero demo data", () => {
+    const sets: WorkoutSet[] = [
+      {
+        id: "r1",
+        user_id: "u1",
+        session_id: "s1",
+        exercise_id: "bench",
+        exercise_name: "Barbell Bench Press",
+        superset_group_id: null,
+        set_order: 1,
+        weight_kg: 60,
+        added_weight_kg: 0,
+        reps: 5,
+        rir: 1,
+        rpe: 9,
+        set_type: "N",
+        is_pr: false,
+        pr_types: [],
+        completed_at: new Date().toISOString(),
+        sync_status: "synced",
+        updated_at: new Date().toISOString(),
+        deleted_at: null,
+      },
+    ];
+    const male = computePhysiqueRanks({ sets, exercises: LIB, bodyWeightKg: 70, sex: "male" });
+    const female = computePhysiqueRanks({ sets, exercises: LIB, bodyWeightKg: 70, sex: "female" });
+    expect(female.muscles.mid_chest.score).toBeGreaterThan(male.muscles.mid_chest.score);
+    expect(male.muscles.quads.score).toBe(0);
+    expect(male.muscles.quads.bestExerciseName).toBeNull();
+    expect(male.muscles.mid_chest.dataSource).toBe("measured");
+    expect(male.muscles.triceps.dataSource).toBe("estimated"); // indirect carryover
+    expect(male.muscles.quads.dataSource).toBe("unlogged");
+  });
+
+  it("marks calibration and imported baseline sessions as estimated even with legacy UUIDs", () => {
+    const sets: WorkoutSet[] = [
+      {
+        id: "c1",
+        user_id: "u1",
+        session_id: "legacy-uuid-calib",
+        exercise_id: "bench",
+        exercise_name: "Barbell Bench Press",
+        superset_group_id: null,
+        set_order: 1,
+        weight_kg: 80,
+        added_weight_kg: 0,
+        reps: 5,
+        rir: 1,
+        rpe: 9,
+        set_type: "N",
+        is_pr: false,
+        pr_types: [],
+        completed_at: new Date().toISOString(),
+        sync_status: "synced",
+        updated_at: new Date().toISOString(),
+        deleted_at: null,
+      },
+    ];
+    const summary = computePhysiqueRanks({
+      sets,
+      exercises: LIB,
+      bodyWeightKg: 75,
+      sessions: [
+        {
+          id: "legacy-uuid-calib",
+          user_id: "u1",
+          routine_id: null,
+          split_day_name: "Strength Calibration Baseline",
+          status: "completed",
+          deload_mode: false,
+          target_muscles: [],
+          session_exercises: [],
+          rest_end_time_ms: null,
+          rest_duration_sec: null,
+          started_at: new Date().toISOString(),
+          ended_at: new Date().toISOString(),
+          notes: "",
+          sync_status: "synced",
+          updated_at: new Date().toISOString(),
+          deleted_at: null,
+        },
+      ],
+    });
+    expect(summary.muscles.mid_chest.dataSource).toBe("estimated");
+    expect(summary.measuredMuscles).toBe(0);
+    expect(summary.estimatedMuscles).toBeGreaterThan(0);
   });
 });

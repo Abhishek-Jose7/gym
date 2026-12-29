@@ -65,3 +65,164 @@ export function estimate1RM(effectiveKg: number, reps: number): number {
   if (reps === 1) return effectiveKg;
   return Math.round(effectiveKg * (1 + reps / 30) * 10) / 10;
 }
+
+const UNILATERAL_NAME_PATTERN =
+  /\b(alternate|alternating|alt\.?|single[- ]?arm|one[- ]?arm|single[- ]?leg|one[- ]?leg|unilateral|concentration|bulgarian|split squat|lunge|step[- ]?up|pistol|kickback|suitcase|bayesian|cross[- ]?body)\b/i;
+
+const LOWER_BODY_PATTERN = /\b(leg|lunge|squat|calf|calves|glute|hamstring|quad|step[- ]?up|hip)\b/i;
+const ARM_NAME_PATTERN = /\b(curl|row|press|fly|raise|extension|tricep|bicep|kickback|pullover|shrug)\b/i;
+
+export interface ExerciseLoggingHint {
+  isUnilateral: boolean;
+  isPerHandWeight: boolean;
+  badgeText: string | null;
+  weightHeader: string;
+  weightPlaceholder: string;
+  repsHeader: string;
+  repsPlaceholder: string;
+  helperText: string | null;
+}
+
+/**
+ * Single source of truth for clarifying "per hand vs total" weight and
+ * "per arm/leg vs combined" reps across workout logging, calibration, and Ranks editing.
+ * Matches `normalizeE1rmForRank` in `ranks.ts` (all DB lifts log 1 dumbbell; curls on bar log total bar).
+ */
+export function getExerciseLoggingHint(
+  ex: {
+    name?: string;
+    load_type: LoadType;
+    is_unilateral?: boolean;
+    primary_muscle?: string;
+    metric_schema?: string;
+  },
+  unit: UnitSystem
+): ExerciseLoggingHint {
+  const n = ex.name ?? "";
+  const isUnilateral = Boolean(ex.is_unilateral || UNILATERAL_NAME_PATTERN.test(n));
+  const isDumbbell = ex.load_type === "dumbbell";
+  const isLower =
+    LOWER_BODY_PATTERN.test(n) ||
+    ["quads", "hamstrings", "glutes", "adductors", "calves"].includes(ex.primary_muscle ?? "");
+  const isArm = !isLower && (ARM_NAME_PATTERN.test(n) || ["biceps", "triceps", "forearms", "front_delts", "side_delts", "rear_delts"].includes(ex.primary_muscle ?? ""));
+  const sideWord = isLower ? "leg" : isArm ? "arm" : "side";
+
+  if (ex.metric_schema === "duration_sec") {
+    return {
+      isUnilateral,
+      isPerHandWeight: false,
+      badgeText: isUnilateral ? "Per side" : null,
+      weightHeader: "Sec",
+      weightPlaceholder: "sec",
+      repsHeader: "—",
+      repsPlaceholder: "hold",
+      helperText: isUnilateral ? `Hold time per ${sideWord}` : null,
+    };
+  }
+
+  if (ex.metric_schema === "reps_only" || ex.load_type === "bodyweight") {
+    return {
+      isUnilateral,
+      isPerHandWeight: false,
+      badgeText: isUnilateral ? `Per ${sideWord}` : null,
+      weightHeader: "BW",
+      weightPlaceholder: "BW",
+      repsHeader: isUnilateral ? `Reps/${sideWord}` : "Reps",
+      repsPlaceholder: isUnilateral ? `per ${sideWord}` : "0",
+      helperText: isUnilateral
+        ? `Enter reps for 1 ${sideWord} (e.g. 10 each ${sideWord} = enter 10)`
+        : null,
+    };
+  }
+
+  if (ex.load_type === "weighted_bw") {
+    return {
+      isUnilateral,
+      isPerHandWeight: false,
+      badgeText: "+Added",
+      weightHeader: `+${unit}`,
+      weightPlaceholder: `+${unit}`,
+      repsHeader: isUnilateral ? `Reps/${sideWord}` : "Reps",
+      repsPlaceholder: isUnilateral ? `/${sideWord}` : "0",
+      helperText: isUnilateral
+        ? `Extra weight added · reps per ${sideWord}`
+        : "Extra weight added on top of bodyweight",
+    };
+  }
+
+  if (ex.load_type === "assisted") {
+    return {
+      isUnilateral,
+      isPerHandWeight: false,
+      badgeText: "Assist (−)",
+      weightHeader: `Assist ${unit}`,
+      weightPlaceholder: "assist",
+      repsHeader: "Reps",
+      repsPlaceholder: "0",
+      helperText: "Counterweight pin setting (lower number = stronger)",
+    };
+  }
+
+  if (isDumbbell && isUnilateral) {
+    return {
+      isUnilateral: true,
+      isPerHandWeight: true,
+      badgeText: `Per hand · /${sideWord}`,
+      weightHeader: `${unit}/hand`,
+      weightPlaceholder: `${unit}/hand`,
+      repsHeader: `Reps/${sideWord}`,
+      repsPlaceholder: `/${sideWord}`,
+      helperText: `1 dumbbell weight · reps per ${sideWord} (e.g. 10 each ${sideWord} = enter 10)`,
+    };
+  }
+
+  if (isDumbbell) {
+    return {
+      isUnilateral: false,
+      isPerHandWeight: true,
+      badgeText: "Per hand",
+      weightHeader: `${unit}/hand`,
+      weightPlaceholder: `${unit}/hand`,
+      repsHeader: "Reps",
+      repsPlaceholder: "0",
+      helperText: `Weight of 1 dumbbell (e.g. two 12 ${unit} dumbbells = enter 12)`,
+    };
+  }
+
+  if (isUnilateral) {
+    return {
+      isUnilateral: true,
+      isPerHandWeight: false,
+      badgeText: `Per ${sideWord}`,
+      weightHeader: unit,
+      weightPlaceholder: unit,
+      repsHeader: `Reps/${sideWord}`,
+      repsPlaceholder: `/${sideWord}`,
+      helperText: `Weight & reps for 1 ${sideWord} (e.g. 10 each ${sideWord} = enter 10)`,
+    };
+  }
+
+  if (ex.load_type === "barbell" && /curl/i.test(n)) {
+    return {
+      isUnilateral: false,
+      isPerHandWeight: false,
+      badgeText: null,
+      weightHeader: unit,
+      weightPlaceholder: unit,
+      repsHeader: "Reps",
+      repsPlaceholder: "0",
+      helperText: "Total weight including the bar",
+    };
+  }
+
+  return {
+    isUnilateral: false,
+    isPerHandWeight: false,
+    badgeText: null,
+    weightHeader: unit,
+    weightPlaceholder: unit,
+    repsHeader: "Reps",
+    repsPlaceholder: "0",
+    helperText: null,
+  };
+}

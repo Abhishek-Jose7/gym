@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { loginUserInD1, registerUserInD1, verifyAuth } from "../src/auth";
 import type { Env } from "../src/env";
 
@@ -97,6 +97,19 @@ describe("Standalone Cloudflare D1 Auth (Zero Emails, Zero Supabase)", () => {
       env
     );
     expect(tampered.ok).toBe(false);
+  });
+
+  it("runs PBKDF2 on unknown usernames to prevent timing-based enumeration", async () => {
+    const env = makeEnv();
+    const deriveSpy = vi.spyOn(crypto.subtle, "deriveBits");
+    const res = await loginUserInD1(env, "nobody_here", "SomePassword123!");
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.status).toBe(401);
+      expect(res.error).toBe("INVALID_CREDENTIALS");
+    }
+    expect(deriveSpy).toHaveBeenCalledTimes(1);
+    deriveSpy.mockRestore();
   });
 
   it("supports explicit dev bypass only when ALLOW_DEV_BYPASS_AUTH is true", async () => {

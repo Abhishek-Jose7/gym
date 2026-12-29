@@ -2,29 +2,51 @@
 node_modules/
 .pnpm-store/
 
-# Next.js
+# Next.js & Serwist PWA build artifacts
+.next/
+out/
 apps/web/.next/
 apps/web/out/
 apps/web/public/sw.js
 apps/web/public/sw.js.map
 apps/web/public/swe-worker-*.js
+*.tsbuildinfo
 
-# Cloudflare Workers
-apps/ai-router/.wrangler/
-apps/ai-router/.dev.vars
+# Cloudflare Workers / Wrangler local state & secrets
+# Note: wrangler.toml contains ZERO secrets (only bindings & public vars) and SHOULD be committed.
+.wrangler/
+**/.wrangler/
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+wrangler.local.toml
 
-# Environment variables
+# Environment variables (keep *.example templates tracked)
 .env
-.env.local
-.env*.local
+.env.*
+!.env.example
+!.env.local.example
+
+# Keys, certificates & ad-hoc secret files
+*.pem
+*.key
+*.p12
+*secrets*.json
+
+# Rushhour local audit state & dashboard reports
+.rushhour/
+**/.rushhour/
 
 # IDE & OS
 .vscode/
 .idea/
 .DS_Store
 Thumbs.db
+desktop.ini
 
-# Logs & Test coverage
+# Logs, caches & test coverage
 *.log
+npm-debug.log*
+pnpm-debug.log*
 coverage/
 .turbo/

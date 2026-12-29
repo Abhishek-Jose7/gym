@@ -60,40 +60,50 @@ function makeMockEnv(overrides: Partial<Env> = {}): Env {
 }
 
 describe("2D Key × Model Multi-Provider AI Router", () => {
-  it("configures exact PRD model ladders for Vision and Text waterfalls", () => {
+  it("configures live working model ladders for Vision and Text waterfalls", () => {
     const env = makeMockEnv();
     const vision = buildVisionProviders(env);
-    expect(vision.map((p) => p.id)).toEqual(["google", "nvidia", "openrouter", "groq"]);
-    expect(vision[0].models).toEqual([
-      "gemini-3.8-flash",
-      "gemini-3.6-flash",
-      "gemini-3.5-flash-lite",
-    ]);
+    expect(vision.map((p) => p.id)).toEqual(["google", "groq", "nvidia", "openrouter", "cf_ai"]);
     expect(vision[0].resetTz).toBe("PT");
     expect(vision[0].dailyScope).toBe("model");
-    expect(vision[1].models).toEqual(["nvidia/nemotron-3.5-super-vl-120b-a12b"]);
-    expect(vision[2].models).toEqual([
-      "nvidia/nemotron-3.5-super-vl:free",
-      "google/gemma-4-31b-it:free",
-      "google/gemma-4-26b-a4b-it:free",
+    expect(vision[0].models).toEqual([
+      "gemini-3.5-flash-lite",
+      "gemini-3.1-flash-lite",
+      "gemini-3.8-flash",
     ]);
-    expect(vision[3].models).toEqual([
-      "llama-4-maverick-17b-128e-instruct",
-      "llama-4-scout-17b-16e-instruct",
-    ]);
+    expect(vision[1].models).toEqual(["qwen/qwen3.8-27b"]);
+    expect(vision[2].models).toEqual(["nvidia/nemotron-3.5-super-vl-120b-a12b"]);
+    expect(vision[3].models).toContain("openrouter/free");
+    expect(vision[4].models).toEqual(["@cf/meta/llama-3.2-11b-vision-instruct"]);
 
     const coach = buildTextCoachProviders(env);
     expect(coach.map((p) => p.id)).toEqual([
-      "groq",
-      "vaaya",
-      "nvidia",
       "google",
-      "cf_ai",
+      "groq",
+      "nvidia",
+      "vaaya",
       "openrouter",
+      "cf_ai",
     ]);
-    expect(coach[1].resetTz).toBe("IST");
-    expect(coach[1].dailyScope).toBe("key");
-    expect(coach[4].adapter).toBe("cf_binding");
+    expect(coach[0].resetTz).toBe("PT");
+    expect(coach[0].dailyScope).toBe("model");
+    expect(coach[0].models).toEqual([
+      "gemini-3.5-flash-lite",
+      "gemini-3.1-flash-lite",
+      "gemini-3.8-flash",
+    ]);
+    expect(coach[1].models).toEqual([
+      "qwen/qwen3.8-27b",
+      "openai/gpt-oss-120b",
+      "openai/gpt-oss-20b",
+    ]);
+    expect(coach[2].models).toEqual([
+      "nvidia/nemotron-3.5-lightning-30b-a3b",
+      "qwen/qwen4-35b-a3b",
+    ]);
+    expect(coach[3].resetTz).toBe("IST");
+    expect(coach[3].dailyScope).toBe("key");
+    expect(coach[5].adapter).toBe("cf_binding");
   });
 
   it("model-slot daily 429 stays on same key and steps down to model[1]", async () => {
@@ -403,9 +413,15 @@ describe("Timezone Reset Math & Token Guardrails", () => {
               },
               async run() {
                 if (sql.includes("INSERT INTO user_daily_usage")) {
-                  store.set(key, (store.get(key) ?? 0) + 1);
+                  const limit = Number(args[4]);
+                  const curr = store.get(key) ?? 0;
+                  if (curr < limit) {
+                    store.set(key, curr + 1);
+                    return { success: true, meta: { changes: 1 } };
+                  }
+                  return { success: true, meta: { changes: 0 } };
                 }
-                return { success: true };
+                return { success: true, meta: { changes: 0 } };
               },
             };
           },

@@ -1,30 +1,155 @@
 import { db } from "./db";
+import { resolvePrimaryMuscle } from "./muscles";
 import { displayToKg } from "./units";
 import { uuidv7 } from "./uuid";
-import type { Exercise, UnitSystem, WorkoutSet } from "@/types/db";
+import type { Exercise, MuscleGroup, UnitSystem, WorkoutSet } from "@/types/db";
 
-export interface CalibrationLiftInput {
-  key: "bench" | "squat" | "deadlift" | "pulldown" | "ohp" | "curl";
-  label: string;
-  searchHint: string;
+export interface CalibrationLiftEntry {
+  exerciseId: string;
   weightDisplay: number;
   reps: number;
 }
 
-export const CALIBRATION_LIFTS: Array<Omit<CalibrationLiftInput, "weightDisplay" | "reps">> = [
-  { key: "bench", label: "Barbell Bench Press", searchHint: "barbell bench press" },
-  { key: "squat", label: "Barbell Back Squat", searchHint: "barbell squat" },
-  { key: "deadlift", label: "Deadlift / RDL", searchHint: "romanian deadlift" },
-  { key: "pulldown", label: "Lat Pulldown / Row", searchHint: "lat pulldown" },
-  { key: "ohp", label: "Overhead Press", searchHint: "barbell shoulder press" },
-  { key: "curl", label: "Dumbbell / Barbell Curl", searchHint: "barbell curl" },
+export type SelfEstimateLevel = "beginner" | "apprentice" | "intermediate" | "advanced";
+export type CalibrationGroupId =
+  | "chest"
+  | "back"
+  | "shoulders"
+  | "biceps"
+  | "triceps"
+  | "legs"
+  | "abs_forearms";
+
+export const CALIBRATION_GROUPS: Array<{
+  id: CalibrationGroupId;
+  label: string;
+  muscles: MuscleGroup[];
+  suggestions: string[];
+}> = [
+  {
+    id: "chest",
+    label: "Chest",
+    muscles: ["upper_chest", "mid_chest", "lower_chest", "chest"],
+    suggestions: [
+      "Incline Dumbbell Press",
+      "Flat Machine Chest Press",
+      "Pec Deck Machine Fly",
+      "Cable Crossover",
+      "Weighted Chest Dip",
+      "Decline Dumbbell Press",
+      "Incline Barbell Bench Press",
+      "Barbell Bench Press - Medium Grip",
+      "Push-Ups",
+      "Dumbbell Flyes",
+    ],
+  },
+  {
+    id: "back",
+    label: "Back",
+    muscles: ["lats", "upper_back", "lower_back", "traps"],
+    suggestions: [
+      "Chest-Supported Machine Row",
+      "Wide-Grip Lat Pulldown",
+      "Weighted Pull-Up",
+      "Seated Cable Rows",
+      "Assisted Pull-Up Machine",
+      "One-Arm Dumbbell Row",
+      "T-Bar Row",
+      "Straight-Arm Pulldown",
+      "Dumbbell Shrug",
+      "Back Extension",
+    ],
+  },
+  {
+    id: "shoulders",
+    label: "Shoulders",
+    muscles: ["front_delts", "side_delts", "rear_delts"],
+    suggestions: [
+      "Dumbbell Shoulder Press",
+      "Cable Lateral Raise (Single-Arm)",
+      "Side Lateral Raise",
+      "Face Pull",
+      "Reverse Machine Flyes",
+      "Machine Shoulder Press",
+      "Rear Delt Dumbbell Fly",
+      "Arnold Dumbbell Press",
+      "Cable Front Raise",
+      "Bent Over Low-Pulley Side Lateral",
+    ],
+  },
+  {
+    id: "biceps",
+    label: "Biceps",
+    muscles: ["biceps"],
+    suggestions: [
+      "Bayesian Cable Curl",
+      "Dumbbell Bicep Curl",
+      "Hammer Curls",
+      "Preacher Curl",
+      "Incline Dumbbell Curl",
+      "EZ-Bar Curl",
+      "Standing Cable Curl",
+      "Concentration Curls",
+      "Spider Curl",
+      "Machine Bicep Curl",
+    ],
+  },
+  {
+    id: "triceps",
+    label: "Triceps",
+    muscles: ["triceps"],
+    suggestions: [
+      "Overhead Cable Triceps Extension",
+      "Triceps Pushdown - Rope Attachment",
+      "Triceps Pushdown",
+      "Weighted Chest Dip",
+      "Skull Crusher",
+      "Seated Triceps Press",
+      "Close-Grip Barbell Bench Press",
+      "Tricep Dumbbell Kickback",
+      "Single-Arm Cable Pushdown",
+      "Cable Rope Overhead Triceps Extension",
+    ],
+  },
+  {
+    id: "legs",
+    label: "Legs",
+    muscles: ["quads", "hamstrings", "glutes", "adductors", "calves"],
+    suggestions: [
+      "Leg Press",
+      "Pendulum Squat",
+      "Hack Squat",
+      "Bulgarian Split Squat (Dumbbell)",
+      "Dumbbell Romanian Deadlift",
+      "Seated Leg Curl",
+      "Lying Leg Curls",
+      "Leg Extensions",
+      "Walking Lunges",
+      "Hip Thrust",
+      "Standing Calf Raises",
+      "Seated Calf Raise",
+      "Barbell Squat",
+    ],
+  },
+  {
+    id: "abs_forearms",
+    label: "Core & Forearms",
+    muscles: ["abs", "forearms"],
+    suggestions: [
+      "Cable Crunch",
+      "Hanging Leg Raise",
+      "Ab Roller",
+      "Plank",
+      "Wrist Curl",
+      "Reverse Barbell Curl",
+      "Farmer's Walk",
+      "Dead Hang",
+    ],
+  },
 ];
 
-/**
- * Matches a calibration lift name to the best real ExerciseDB record in Dexie.
- */
-function findMatchingExercise(hint: string, library: Exercise[]): Exercise | undefined {
-  const q = hint.toLowerCase();
+export function findMatchingExercise(hint: string, library: Exercise[]): Exercise | undefined {
+  const q = hint.toLowerCase().trim();
   const exact = library.find((e) => e.name.toLowerCase() === q);
   if (exact) return exact;
   const includes = library.find((e) => e.name.toLowerCase().includes(q));
@@ -34,18 +159,83 @@ function findMatchingExercise(hint: string, library: Exercise[]): Exercise | und
 }
 
 /**
- * Creates a real synthetic "Strength Calibration Baseline" workout session & sets
- * so experienced lifters immediately see their TRUE ranks (D/C/B/A/S) on Day 1
- * AND get realistic ghost placeholders on their first logged workout!
+ * Returns up to `limit` real exercises from the 910-exercise Dexie library for a muscle group,
+ * placing curated modern staples first so users don't have to memorize lift names.
  */
-export function buildCalibrationSessionAndSets(input: {
+export function getCalibrationExercisesForGroup(
+  groupId: CalibrationGroupId,
+  library: Exercise[],
+  options?: { equipmentFilter?: string; search?: string; limit?: number }
+): Exercise[] {
+  const group = CALIBRATION_GROUPS.find((g) => g.id === groupId);
+  if (!group) return [];
+  const targetSet = new Set<MuscleGroup>(group.muscles);
+  const limit = options?.limit ?? 40;
+  const eq = options?.equipmentFilter?.toLowerCase();
+  const q = options?.search?.trim().toLowerCase() ?? "";
+
+  const curatedMatches: Exercise[] = [];
+  const seen = new Set<string>();
+  for (const hint of group.suggestions) {
+    const m = findMatchingExercise(hint, library);
+    if (m && !m.deleted_at && !seen.has(m.id)) {
+      if (!eq || eq === "all" || m.equipment.toLowerCase() === eq) {
+        if (!q || m.name.toLowerCase().includes(q)) {
+          seen.add(m.id);
+          curatedMatches.push(m);
+        }
+      }
+    }
+  }
+
+  const rest = library
+    .filter((ex) => {
+      if (ex.deleted_at || seen.has(ex.id)) return false;
+      if (ex.category === "stretching" || ex.category === "cardio") return false;
+      const primary = resolvePrimaryMuscle(ex);
+      if (!targetSet.has(primary) && !targetSet.has(ex.primary_muscle)) return false;
+      if (eq && eq !== "all" && ex.equipment.toLowerCase() !== eq) return false;
+      if (q && !ex.name.toLowerCase().includes(q) && !ex.equipment.toLowerCase().includes(q)) {
+        return false;
+      }
+      return true;
+    })
+    .sort((a, b) => {
+      const rank = (e: Exercise) => {
+        if (e.id.startsWith("lockin-")) return 0;
+        if (e.equipment === "cable" || e.equipment === "machine") return 1;
+        if (e.equipment === "dumbbell") return 2;
+        if (e.equipment === "barbell") return 3;
+        return 4;
+      };
+      return rank(a) - rank(b) || a.name.localeCompare(b.name);
+    });
+
+  return [...curatedMatches, ...rest].slice(0, limit);
+}
+
+export function buildFlexibleCalibrationSets(input: {
   userId: string;
   unit: UnitSystem;
-  lifts: Array<{ key: CalibrationLiftInput["key"]; weightDisplay: number; reps: number }>;
+  entries: CalibrationLiftEntry[];
   exercises: Exercise[];
-}): { sets: WorkoutSet[]; sessionExercises: Array<{ exercise_id: string; exercise_name: string; superset_group_id: null; rest_sec: number; load_type: Exercise["load_type"]; is_unilateral: boolean; primary_muscle: Exercise["primary_muscle"]; movement_pattern: string }> } {
+}): {
+  sets: WorkoutSet[];
+  sessionExercises: Array<{
+    exercise_id: string;
+    exercise_name: string;
+    superset_group_id: null;
+    rest_sec: number;
+    load_type: Exercise["load_type"];
+    metric_schema: Exercise["metric_schema"];
+    is_unilateral: boolean;
+    primary_muscle: Exercise["primary_muscle"];
+    movement_pattern: string;
+  }>;
+} {
   const now = new Date().toISOString();
-  const sessionId = uuidv7();
+  const sessionId = `calib-${uuidv7()}`;
+  const exMap = new Map(input.exercises.map((e) => [e.id, e]));
   const sets: WorkoutSet[] = [];
   const sessionExercises: Array<{
     exercise_id: string;
@@ -53,43 +243,47 @@ export function buildCalibrationSessionAndSets(input: {
     superset_group_id: null;
     rest_sec: number;
     load_type: Exercise["load_type"];
+    metric_schema: Exercise["metric_schema"];
     is_unilateral: boolean;
     primary_muscle: Exercise["primary_muscle"];
     movement_pattern: string;
   }> = [];
 
-  for (const item of input.lifts) {
-    if (item.weightDisplay <= 0 || item.reps <= 0) continue;
-    const spec = CALIBRATION_LIFTS.find((c) => c.key === item.key);
-    if (!spec) continue;
-    const matched = findMatchingExercise(spec.searchHint, input.exercises);
-    if (!matched) continue;
+  for (let i = 0; i < input.entries.length; i++) {
+    const entry = input.entries[i];
+    if (entry.reps <= 0) continue;
+    const ex = exMap.get(entry.exerciseId);
+    if (!ex) continue;
+    if (ex.load_type !== "bodyweight" && entry.weightDisplay <= 0) continue;
 
+    const loadKg = ex.load_type === "bodyweight" ? 0 : displayToKg(entry.weightDisplay, input.unit);
     sessionExercises.push({
-      exercise_id: matched.id,
-      exercise_name: matched.name,
+      exercise_id: ex.id,
+      exercise_name: ex.name,
       superset_group_id: null,
-      rest_sec: 150,
-      load_type: matched.load_type,
-      is_unilateral: matched.is_unilateral,
-      primary_muscle: matched.primary_muscle,
-      movement_pattern: matched.movement_pattern,
+      rest_sec: 120,
+      load_type: ex.load_type,
+      metric_schema: ex.metric_schema ?? (ex.load_type === "bodyweight" ? "reps_only" : "weight_reps"),
+      is_unilateral: ex.is_unilateral,
+      primary_muscle: ex.primary_muscle,
+      movement_pattern: ex.movement_pattern,
     });
 
     sets.push({
       id: uuidv7(),
       user_id: input.userId,
       session_id: sessionId,
-      exercise_id: matched.id,
-      exercise_name: matched.name,
+      exercise_id: ex.id,
+      exercise_name: ex.name,
       superset_group_id: null,
-      set_order: 1,
-      weight_kg: displayToKg(item.weightDisplay, input.unit),
-      added_weight_kg: 0,
-      reps: Math.round(item.reps),
+      set_order: i + 1,
+      weight_kg: ex.load_type === "weighted_bw" ? 0 : loadKg,
+      added_weight_kg: ex.load_type === "weighted_bw" ? loadKg : 0,
+      reps: Math.round(entry.reps),
       rir: 1,
       rpe: 9,
       set_type: "N",
+      is_spotted: false,
       is_pr: false,
       pr_types: [],
       completed_at: now,
@@ -102,19 +296,18 @@ export function buildCalibrationSessionAndSets(input: {
   return { sets, sessionExercises };
 }
 
-export async function saveCalibrationBaseline(input: {
+export async function saveFlexibleCalibration(input: {
   userId: string;
   unit: UnitSystem;
-  lifts: Array<{ key: CalibrationLiftInput["key"]; weightDisplay: number; reps: number }>;
+  entries: CalibrationLiftEntry[];
 }): Promise<number> {
   const allEx = await db.exercises.toArray();
-  const { sets, sessionExercises } = buildCalibrationSessionAndSets({
+  const { sets, sessionExercises } = buildFlexibleCalibrationSets({
     userId: input.userId,
     unit: input.unit,
-    lifts: input.lifts,
+    entries: input.entries,
     exercises: allEx,
   });
-
   if (sets.length === 0) return 0;
 
   const now = new Date().toISOString();
@@ -124,7 +317,7 @@ export async function saveCalibrationBaseline(input: {
       id: sessionId,
       user_id: input.userId,
       routine_id: null,
-      split_day_name: "Calibration Baseline",
+      split_day_name: "Strength Calibration Baseline",
       status: "completed",
       deload_mode: false,
       target_muscles: [],
@@ -132,8 +325,9 @@ export async function saveCalibrationBaseline(input: {
       rest_end_time_ms: null,
       rest_duration_sec: null,
       started_at: now,
+      last_activity_at: now,
       ended_at: now,
-      notes: "Baseline calibration entered during onboarding",
+      notes: "Custom lift baseline selected during onboarding",
       sync_status: "pending",
       updated_at: now,
       deleted_at: null,
@@ -143,10 +337,53 @@ export async function saveCalibrationBaseline(input: {
   return sets.length;
 }
 
-/**
- * Lightweight CSV parser for Hevy & Strong workout exports.
- * Extracts best working set per exercise to instantly calibrate Ranks + History!
- */
+export async function saveQuickSelfEstimate(input: {
+  userId: string;
+  bodyWeightKg: number;
+  levels: Record<"chest" | "back" | "legs" | "shoulders" | "biceps" | "triceps", SelfEstimateLevel>;
+}): Promise<number> {
+  const allEx = await db.exercises.toArray();
+  const bw = input.bodyWeightKg > 25 ? input.bodyWeightKg : 75;
+  const mult: Record<SelfEstimateLevel, number> = {
+    beginner: 0.55,
+    apprentice: 0.78,
+    intermediate: 1.0,
+    advanced: 1.38,
+  };
+
+  const templates: Array<{
+    zone: "chest" | "back" | "legs" | "shoulders" | "biceps" | "triceps";
+    hint: string;
+    baseRatio: number;
+    reps: number;
+  }> = [
+    { zone: "chest", hint: "Flat Machine Chest Press", baseRatio: 0.85, reps: 8 },
+    { zone: "chest", hint: "Incline Dumbbell Press", baseRatio: 0.35, reps: 8 },
+    { zone: "back", hint: "Wide-Grip Lat Pulldown", baseRatio: 0.85, reps: 8 },
+    { zone: "back", hint: "Chest-Supported Machine Row", baseRatio: 0.8, reps: 8 },
+    { zone: "legs", hint: "Leg Press", baseRatio: 2.1, reps: 10 },
+    { zone: "legs", hint: "Seated Leg Curl", baseRatio: 0.8, reps: 10 },
+    { zone: "shoulders", hint: "Dumbbell Shoulder Press", baseRatio: 0.25, reps: 8 },
+    { zone: "shoulders", hint: "Cable Lateral Raise (Single-Arm)", baseRatio: 0.14, reps: 12 },
+    { zone: "biceps", hint: "Bayesian Cable Curl", baseRatio: 0.21, reps: 10 },
+    { zone: "triceps", hint: "Overhead Cable Triceps Extension", baseRatio: 0.33, reps: 10 },
+  ];
+
+  const entries: CalibrationLiftEntry[] = [];
+  for (const t of templates) {
+    const ex = findMatchingExercise(t.hint, allEx);
+    if (!ex) continue;
+    const estKg = Math.max(4, Math.round(bw * t.baseRatio * mult[input.levels[t.zone]]));
+    entries.push({ exerciseId: ex.id, weightDisplay: estKg, reps: t.reps });
+  }
+
+  return saveFlexibleCalibration({
+    userId: input.userId,
+    unit: "kg",
+    entries,
+  });
+}
+
 export function parseHevyOrStrongCsv(
   csvText: string,
   library: Exercise[],
@@ -217,13 +454,14 @@ export async function importBestSetsFromCsv(
   if (parsed.length === 0) return 0;
 
   const now = new Date().toISOString();
-  const sessionId = uuidv7();
+  const sessionId = `csv-import-${uuidv7()}`;
   const sessionExercises = parsed.map((p) => ({
     exercise_id: p.exercise.id,
     exercise_name: p.exercise.name,
     superset_group_id: null,
     rest_sec: 120,
     load_type: p.exercise.load_type,
+    metric_schema: p.exercise.metric_schema ?? "weight_reps",
     is_unilateral: p.exercise.is_unilateral,
     primary_muscle: p.exercise.primary_muscle,
     movement_pattern: p.exercise.movement_pattern,
@@ -243,6 +481,7 @@ export async function importBestSetsFromCsv(
     rir: 1,
     rpe: null,
     set_type: "N" as const,
+    is_spotted: false,
     is_pr: false,
     pr_types: [],
     completed_at: now,
@@ -264,6 +503,7 @@ export async function importBestSetsFromCsv(
       rest_end_time_ms: null,
       rest_duration_sec: null,
       started_at: now,
+      last_activity_at: now,
       ended_at: now,
       notes: "Imported best sets from Hevy/Strong CSV",
       sync_status: "pending",
@@ -274,3 +514,5 @@ export async function importBestSetsFromCsv(
   ]);
   return parsed.length;
 }
+
+export type { MuscleGroup };

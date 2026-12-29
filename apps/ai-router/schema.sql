@@ -67,10 +67,16 @@ CREATE INDEX IF NOT EXISTS idx_ai_alerts_created ON ai_alerts(created_at_ms DESC
 CREATE TABLE IF NOT EXISTS user_daily_usage (
   user_id TEXT NOT NULL,
   logical_date TEXT NOT NULL,
-  bucket TEXT NOT NULL CHECK (bucket IN ('meal_scan', 'coach_live', 'visual_gen')),
+  bucket TEXT NOT NULL CHECK (bucket IN ('meal_scan', 'meal_text', 'coach_live', 'visual_gen')),
   count INTEGER NOT NULL DEFAULT 0,
   updated_at_ms INTEGER NOT NULL,
   PRIMARY KEY (user_id, logical_date, bucket)
+);
+
+CREATE TABLE IF NOT EXISTS auth_attempts (
+  key TEXT PRIMARY KEY,
+  count INTEGER NOT NULL DEFAULT 0,
+  window_end_ms INTEGER NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS routing_events (

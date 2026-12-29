@@ -3,6 +3,7 @@ import type {
   AiCoachLiveResponse,
   AiFillMacrosResponse,
   AiLabelOcrResponse,
+  AiMachineIdentifyResponse,
   AiMealAnalysisResponse,
   AiMealItem,
 } from "@/types/ai";
@@ -34,7 +35,8 @@ async function postToRouter<T>(path: string, body: unknown, timeoutMs: number): 
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      const errMsg = (data as { message?: string; error?: string }).message ||
+      const errMsg =
+        (data as { message?: string; error?: string }).message ||
         (data as { error?: string }).error ||
         `HTTP_${res.status}`;
       throw new Error(errMsg);
@@ -48,6 +50,8 @@ async function postToRouter<T>(path: string, body: unknown, timeoutMs: number): 
 export function analyzeMealPhoto(input: {
   imageBase64: string;
   mimeType?: "image/webp" | "image/jpeg" | "image/png";
+  secondaryImageBase64?: string;
+  secondaryMimeType?: "image/webp" | "image/jpeg" | "image/png";
   contextHint?: string;
 }): Promise<AiMealAnalysisResponse> {
   return postToRouter<AiMealAnalysisResponse>(
@@ -55,7 +59,27 @@ export function analyzeMealPhoto(input: {
     {
       image_base64: input.imageBase64,
       mime_type: input.mimeType ?? "image/webp",
+      ...(input.secondaryImageBase64
+        ? {
+            secondary_image_base64: input.secondaryImageBase64,
+            secondary_mime_type: input.secondaryMimeType ?? input.mimeType ?? "image/webp",
+          }
+        : {}),
       context_hint: input.contextHint ?? "",
+    },
+    22_000
+  );
+}
+
+export function identifyMachinePhoto(input: {
+  imageBase64: string;
+  mimeType?: "image/webp" | "image/jpeg" | "image/png";
+}): Promise<AiMachineIdentifyResponse> {
+  return postToRouter<AiMachineIdentifyResponse>(
+    "/api/identify-machine",
+    {
+      image_base64: input.imageBase64,
+      mime_type: input.mimeType ?? "image/webp",
     },
     18_000
   );
@@ -125,4 +149,30 @@ export function requestGeneratedVisual(input: {
   cache_hash: string;
 }): Promise<{ image_data_url: string; cache_hash: string | null }> {
   return postToRouter("/api/generate-visual", input, 20_000);
+}
+
+export async function resetCloudAccountData(): Promise<void> {
+  const baseUrl = getApiBaseUrl();
+  const token = getStoredToken();
+  if (!baseUrl || !token) return;
+  const res = await fetch(`${baseUrl}/api/auth/reset-data`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) {
+    throw new Error(`RESET_HTTP_${res.status}`);
+  }
+}
+
+export async function deleteCloudAccount(): Promise<void> {
+  const baseUrl = getApiBaseUrl();
+  const token = getStoredToken();
+  if (!baseUrl || !token) return;
+  const res = await fetch(`${baseUrl}/api/auth/me`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) {
+    throw new Error(`DELETE_ACCOUNT_HTTP_${res.status}`);
+  }
 }

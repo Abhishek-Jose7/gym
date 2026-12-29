@@ -1,64 +1,69 @@
 "use client";
 
-import { Dumbbell, Flame, Plus, ShieldHalf, TrendingUp } from "lucide-react";
+import { BarChart3, Dumbbell, Home, Plus, Shield, User } from "lucide-react";
 
-export type AppTab = "today" | "train" | "ranks" | "progress";
+export type AppTab = "today" | "train" | "ranks" | "progress" | "profile";
 
 interface BottomNavProps {
   activeTab: AppTab;
   onChangeTab: (tab: AppTab) => void;
   onOpenFab: () => void;
+  hideFab?: boolean;
+  fabLabel?: string;
 }
 
-export function BottomNav({ activeTab, onChangeTab, onOpenFab }: BottomNavProps) {
-  const itemClass = (tab: AppTab) =>
-    `flex flex-col items-center justify-center gap-1 flex-1 py-2 text-[10px] font-medium transition-colors ${
-      activeTab === tab ? "text-[#10B981]" : "text-[#71717A] hover:text-[#A1A1AA]"
-    }`;
+const TABS: Array<{ id: AppTab; label: string; Icon: typeof Home }> = [
+  { id: "today", label: "Today", Icon: Home },
+  { id: "train", label: "Train", Icon: Dumbbell },
+  { id: "ranks", label: "Ranks", Icon: Shield },
+  { id: "progress", label: "Progress", Icon: BarChart3 },
+  { id: "profile", label: "Profile", Icon: User },
+];
+
+export function BottomNav({ activeTab, onChangeTab, onOpenFab, hideFab, fabLabel }: BottomNavProps) {
+  const contextualLabel =
+    fabLabel ?? (activeTab === "train" ? "Start workout" : "Add");
+  const FabIcon = activeTab === "train" ? Dumbbell : Plus;
 
   return (
-    <nav
-      aria-label="Primary navigation"
-      className="fixed inset-x-0 bottom-0 z-40 bg-[#0A0A0A]/92 backdrop-blur-xl border-t border-[#242428]"
-      style={{ paddingBottom: "env(safe-area-inset-bottom, 0px)" }}
-    >
-      <div className="max-w-lg mx-auto h-16 px-2 flex items-center justify-between relative">
-        <button type="button" onClick={() => onChangeTab("today")} className={itemClass("today")}>
-          <Flame className="w-5 h-5" strokeWidth={activeTab === "today" ? 2.4 : 1.9} />
-          <span>Today</span>
-        </button>
-
-        <button type="button" onClick={() => onChangeTab("train")} className={itemClass("train")}>
-          <Dumbbell className="w-5 h-5" strokeWidth={activeTab === "train" ? 2.4 : 1.9} />
-          <span>Train</span>
-        </button>
-
-        {/* Dead-Center Symmetrical Thumb-Reachable Quick-Action FAB (+) */}
-        <div className="flex-1 flex items-center justify-center">
-          <button
-            type="button"
-            onClick={onOpenFab}
-            aria-label="Quick actions"
-            className="-mt-7 w-14 h-14 rounded-full bg-[#10B981] text-[#0A0A0A] shadow-[0_6px_24px_rgba(16,185,129,0.38)] border-4 border-[#0A0A0A] flex items-center justify-center active:scale-95 transition-transform"
-          >
-            <Plus className="w-7 h-7" strokeWidth={2.6} />
-          </button>
-        </div>
-
-        <button type="button" onClick={() => onChangeTab("ranks")} className={itemClass("ranks")}>
-          <ShieldHalf className="w-5 h-5" strokeWidth={activeTab === "ranks" ? 2.4 : 1.9} />
-          <span>Ranks</span>
-        </button>
-
+    <>
+      {!hideFab && (
         <button
           type="button"
-          onClick={() => onChangeTab("progress")}
-          className={itemClass("progress")}
+          onClick={onOpenFab}
+          aria-label={contextualLabel}
+          className="fixed right-4 z-40 h-12 px-4 rounded-full btn-electric flex items-center gap-2 text-xs font-semibold active:scale-95 transition-transform shadow-lg"
+          style={{ bottom: "calc(78px + env(safe-area-inset-bottom, 0px))" }}
         >
-          <TrendingUp className="w-5 h-5" strokeWidth={activeTab === "progress" ? 2.4 : 1.9} />
-          <span>Progress</span>
+          <FabIcon className="w-4 h-4" strokeWidth={2.3} />
+          <span>{contextualLabel}</span>
         </button>
-      </div>
-    </nav>
+      )}
+
+      <nav
+        aria-label="Primary navigation"
+        className="fixed inset-x-0 bottom-0 z-40 ui-nav"
+        style={{ paddingBottom: "max(8px, env(safe-area-inset-bottom, 0px))" }}
+      >
+        <div className="max-w-lg mx-auto h-[58px] px-2 flex items-center justify-between">
+          {TABS.map(({ id, label, Icon }) => {
+            const active = activeTab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => onChangeTab(id)}
+                className={`flex flex-col items-center justify-center gap-1 flex-1 h-12 rounded-xl text-[10px] transition-colors ${
+                  active ? "text-[var(--ink)] font-semibold" : "text-[var(--ink-3)] font-medium"
+                }`}
+              >
+                <Icon className="w-[19px] h-[19px]" strokeWidth={active ? 2.2 : 1.75} />
+                <span>{label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+    </>
   );
 }

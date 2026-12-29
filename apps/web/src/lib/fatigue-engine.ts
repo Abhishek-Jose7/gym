@@ -305,8 +305,18 @@ export function evaluateStage1FatigueRules(input: {
           Math.abs(prev.added_weight_kg - curr.added_weight_kg) < 0.01;
         if (sameLoad && prev.reps >= 4 && curr.reps > 0) {
           const dropPct = (prev.reps - curr.reps) / prev.reps;
-          if (dropPct >= 0.3) {
-            const ex = exMap.get(exerciseId);
+          const ex = exMap.get(exerciseId);
+          // Account for intra-session pre-exhaustion (e.g. user reordered exercises in a crowded gym)
+          const priorSetsOnSameMuscle = ex
+            ? completedWorkingSets.filter((s) => {
+                if (s.exercise_id === exerciseId) return false;
+                const sEx = exMap.get(s.exercise_id);
+                return sEx && (sEx.primary_muscle === ex.primary_muscle || sEx.secondary_muscles.includes(ex.primary_muscle));
+              }).length
+            : 0;
+          // If heavily pre-exhausted (>= 4 prior sets on this muscle), raise threshold to 45% to avoid false fatigue alarms
+          const threshold = priorSetsOnSameMuscle >= 4 ? 0.45 : 0.3;
+          if (dropPct >= threshold) {
             const swap = ex
               ? findLocalSwap(ex, exerciseLibrary, {
                   equipmentProfile,
@@ -319,7 +329,7 @@ export function evaluateStage1FatigueRules(input: {
               ruleId: "acute_fatigue_dropoff",
               severity: "warn",
               headline: "Acute Fatigue Drop-Off",
-              explanation: `Reps dropped ${Math.round(dropPct * 100)}% (${prev.reps} → ${curr.reps}) at identical load on ${curr.exercise_name}. Extend rest, lower load ~10%, or wrap this movement.`,
+              explanation: `Reps dropped ${Math.round(dropPct * 100)}% (${prev.reps} → ${curr.reps}) at identical load on ${curr.exercise_name}${priorSetsOnSameMuscle > 0 ? ` (after ${priorSetsOnSameMuscle} pre-exhaust sets)` : ""}. Extend rest, lower load ~10%, or wrap this movement.`,
               affectedExerciseId: exerciseId,
               affectedExerciseName: curr.exercise_name,
               targetMuscle: ex?.primary_muscle,

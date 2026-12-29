@@ -1,12 +1,48 @@
 import { describe, expect, it } from "vitest";
 import {
-  buildCalibrationSessionAndSets,
+  buildFlexibleCalibrationSets,
   parseHevyOrStrongCsv,
 } from "../src/lib/calibration";
-import { computePhysiqueRanks } from "../src/lib/ranks";
+import { computePhysiqueRanks, normalizeE1rmForRank } from "../src/lib/ranks";
 import type { Exercise } from "../src/types/db";
 
 const LIB: Exercise[] = [
+  {
+    id: "incline-db-press",
+    name: "Incline Dumbbell Press",
+    primary_muscle: "chest",
+    secondary_muscles: ["triceps", "front_delts"],
+    movement_pattern: "incline_push",
+    load_type: "dumbbell",
+    is_unilateral: false,
+    equipment: "dumbbell",
+    cues: [],
+    is_custom: false,
+  },
+  {
+    id: "machine-chest-press",
+    name: "Flat Machine Chest Press",
+    primary_muscle: "chest",
+    secondary_muscles: ["triceps"],
+    movement_pattern: "horizontal_push",
+    load_type: "machine",
+    is_unilateral: false,
+    equipment: "machine",
+    cues: [],
+    is_custom: false,
+  },
+  {
+    id: "leg-press",
+    name: "Leg Press",
+    primary_muscle: "quads",
+    secondary_muscles: ["glutes"],
+    movement_pattern: "squat",
+    load_type: "machine",
+    is_unilateral: false,
+    equipment: "machine",
+    cues: [],
+    is_custom: false,
+  },
   {
     id: "barbell-bench-press",
     name: "Barbell Bench Press",
@@ -19,55 +55,32 @@ const LIB: Exercise[] = [
     cues: [],
     is_custom: false,
   },
-  {
-    id: "barbell-squat",
-    name: "Barbell Squat",
-    primary_muscle: "quads",
-    secondary_muscles: ["glutes"],
-    movement_pattern: "squat",
-    load_type: "barbell",
-    is_unilateral: false,
-    equipment: "barbell",
-    cues: [],
-    is_custom: false,
-  },
-  {
-    id: "romanian-deadlift",
-    name: "Romanian Deadlift",
-    primary_muscle: "hamstrings",
-    secondary_muscles: ["glutes", "lower_back"],
-    movement_pattern: "hip_hinge",
-    load_type: "barbell",
-    is_unilateral: false,
-    equipment: "barbell",
-    cues: [],
-    is_custom: false,
-  },
 ];
 
-describe("Strength Calibration & Hevy/Strong CSV Import", () => {
-  it("calibrates experienced lifter ranks immediately on Day 1 from baseline lifts", () => {
-    const { sets } = buildCalibrationSessionAndSets({
+describe("Flexible Strength Calibration & Equipment Normalization", () => {
+  it("ranks lifters fairly using DB presses, Machine presses & Leg Press without barbell bench or deadlifts", () => {
+    const { sets } = buildFlexibleCalibrationSets({
       userId: "u1",
       unit: "kg",
-      lifts: [
-        { key: "bench", weightDisplay: 90, reps: 5 }, // ~105kg e1RM / 75kg BW = 1.4x -> B/A
-        { key: "squat", weightDisplay: 120, reps: 5 }, // ~140kg e1RM / 75kg BW = 1.87x -> B/A
+      entries: [
+        { exerciseId: "incline-db-press", weightDisplay: 32, reps: 8 }, // ~40.5kg/hand -> ~83kg BB eq -> ~1.1x BW upper_chest
+        { exerciseId: "leg-press", weightDisplay: 180, reps: 10 }, // 240kg * 0.48 = ~115kg squat eq -> ~1.54x BW quads
       ],
       exercises: LIB,
     });
     expect(sets).toHaveLength(2);
     const ranks = computePhysiqueRanks({ sets, exercises: LIB, bodyWeightKg: 75 });
-    expect(["B", "A"]).toContain(ranks.muscles.mid_chest.tier);
-    expect(["C", "B"]).toContain(ranks.muscles.chest.tier);
-    expect(["B", "A"]).toContain(ranks.muscles.quads.tier);
+    expect(["B", "A"]).toContain(ranks.muscles.upper_chest.tier);
+    expect(["C", "B"]).toContain(ranks.muscles.quads.tier);
+    // Sled mechanical advantage prevents inflated S+ ranks
+    expect(normalizeE1rmForRank(LIB[2], 240)).toBeLessThan(150);
   });
 
   it("parses Hevy/Strong CSV exports and extracts best e1RM set per exercise", () => {
     const csv = `Date,Workout Name,Exercise Name,Set Order,Weight (kg),Reps
 2026-06-01,Push,Barbell Bench Press (Barbell),1,60,10
 2026-06-01,Push,Barbell Bench Press (Barbell),2,90,6
-2026-06-02,Legs,Barbell Squat,1,110,5`;
+2026-06-02,Push,Flat Machine Chest Press,1,85,10`;
     const parsed = parseHevyOrStrongCsv(csv, LIB, "kg");
     expect(parsed).toHaveLength(2);
     const bench = parsed.find((p) => p.exercise.id === "barbell-bench-press");

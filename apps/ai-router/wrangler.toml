@@ -13,7 +13,7 @@ enabled = true
 [[d1_databases]]
 binding = "DB"
 database_name = "lockin-db"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "5d0cc107-dd27-445f-8d80-b7379ab5540d"
 
 [ai]
 binding = "AI"
@@ -23,8 +23,9 @@ binding = "AI"
 ALLOWED_ORIGINS = "http://localhost:3000,https://lockin-pwa.pages.dev"
 # Optional: "true" ONLY for local dev smoke testing without signing in
 ALLOW_DEV_BYPASS_AUTH = "false"
-# Per-user daily AI caps (PRD Section 8.1)
-MAX_MEAL_SCANS_PER_DAY = "12"
+# Per-user daily AI caps (vision isolated from text!)
+MAX_MEAL_SCANS_PER_DAY = "8"
+MAX_MEAL_TEXT_PER_DAY = "25"
 MAX_COACH_CALLS_PER_DAY = "20"
 MAX_VISUALS_PER_DAY = "3"
 # JWT audience claim

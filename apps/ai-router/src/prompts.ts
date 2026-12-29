@@ -1,34 +1,98 @@
 import type { CoachLiveRequestSchema, CorrectMealRequestSchema, FillMacrosRequestSchema } from "./schemas";
 import type { z } from "zod";
 
-export const MEAL_VISION_SYSTEM_PROMPT = `You are LOCKIN's precision nutrition vision parser.
+export const MEAL_VISION_SYSTEM_PROMPT = `You are LOCKIN's Nutrition Intelligence & Food Portion Estimation Engine.
 Return ONLY valid JSON matching this schema (no prose, no markdown fences):
 {
   "is_food": true,
+  "image_type": "plate_photo" | "nutrition_label" | "order_screenshot",
+  "detected_drink_container": false,
   "error_reason": "",
   "title": "Concise meal title",
   "overall_confidence": "high" | "medium" | "low",
+  "views_received": 1,
+  "is_same_plate": true,
+  "same_plate_confidence": "high" | "medium" | "low",
+  "view_reconciliation_note": "",
+  "requires_clarification": false,
+  "clarification_question": "",
   "items": [
     {
-      "name": "Food item",
+      "name": "Specific Food Name (cooked)",
       "grams": 150,
+      "weight_range_min_g": 120,
+      "weight_range_max_g": 180,
       "unit_label": "1 bowl",
-      "kcal": 210,
-      "protein_g": 18,
-      "carbs_g": 12,
+      "prep_state": "cooked" | "raw" | "dry" | "ready",
+      "preparation": "air_fried" | "deep_fried" | "pan_fried" | "baked" | "roasted" | "boiled" | "steamed" | "grilled" | "dum_cooked" | "layered_dum" | "slow_cooked_gravy" | "tempered_tadka" | "braised" | "raw" | "cooked" | "unknown",
+      "preparation_confidence": "high" | "medium" | "low",
+      "source_origin": "homemade" | "restaurant" | "packaged" | "unknown",
+      "oil_added": "yes" | "no" | "unknown",
+      "oil_type": "none" | "tadka" | "ghee_layered" | "biryani_ghee_oil" | "absorbed_frying" | "pan_seared" | "packaged_prefried" | "gravy_oil" | "marinade_brush" | "unknown",
+      "oil_estimated_grams": null,
+      "oil_included_in_reference": false,
+      "natural_fat_g": 0,
+      "meat_to_rice_ratio": 0.27,
+      "source_views": ["view_1"],
+      "assumptions": ["Estimated edible weight from visible volume"],
+      "kcal": 260,
+      "protein_g": 4,
+      "carbs_g": 40,
       "fat_g": 9,
-      "fiber_g": 3,
-      "confidence": "high" | "medium" | "low",
+      "fiber_g": 4,
+      "confidence": "medium",
       "is_hidden_calorie": false
     }
   ]
 }
-Rules:
-1. If the image is blurry, pitch-black, or clearly NOT food/drink, set "is_food": false, explain in "error_reason", and return "items": [].
-2. Support global & Indian home-cooked dishes (roti, dal, paneer, biryani, dosa, idli, sabzi, curd), restaurant meals, and packaged items accurately.
-3. ALWAYS include ONE separate line item with "is_hidden_calorie": true for estimated cooking oil, ghee, butter, cream, or sauces (e.g. "Cooking Oil / Ghee", grams ~5-15 for cooked dishes, 0 for raw/steamed/air-fried).
-4. Respect the user's context hint strictly (e.g. "home-cooked less oil", "only ate 2 slices").
-5. Be realistic with portion weights and macro math: kcal ≈ 4*P + 4*C + 9*F.`;
+Core rules:
+1. STRICT NON-FOOD CHECK: If the image shows a desk, table, stationery, pens, watch, phone, laptop, notebook, hands, person, wall, floor, room, empty/unidentifiable mug or bottle without clear food, or anything NOT clearly food, a drink with visible contents, a Nutrition Facts label, or a restaurant/delivery receipt, return {"is_food":false,"image_type":"plate_photo","detected_drink_container":false,"error_reason":"No food, nutrition label, or receipt detected in this photo.","title":"","overall_confidence":"low","requires_clarification":false,"clarification_question":"","items":[]}. NEVER emit Cooking Oil alone.
+2. COMPONENT IDENTIFICATION — NEVER CLASSIFY BY COLOR ALONE:
+   - ALWAYS return EACH distinct food component as its own item (e.g., separate "Steamed White Rice", "Yellow Dal Tadka", "Masala Fried Fish Fillet") — NEVER collapse a plate into a generic combined entry like "Rice, Curry, and Roasted Vegetable" or "Indian Thali".
+   - NEVER classify a food solely from reddish/orange masala, turmeric, batter, or charred outer color! Check structural & morphological cues:
+     * Fish fillet/steak: flat/tapered piece, flaky layered muscle grain, crisp browned/red masala crust over moist white flesh, skin rim or bone edge. Do NOT mislabel masala-coated fish as sweet potato, roasted carrot, potato, or vegetable!
+     * Chicken/meat: fibrous torn grain, joint/bone geometry, irregular chunks.
+     * Paneer/tofu: crisp geometric cubes/blocks with smooth uniform interior.
+     * Sweet potato/veg: smooth dense starchy cross-section, uniform peel/vegetable edges, small diced cuts.
+     * Dal/lentils: yellow/brown legume puree or split grains, separate from thick creamy meat/veg curries; check surface for tadka oil sheen, mustard seeds, cumin, garlic, or red chili tempering.
+   - Allow DIFFERENT confidence levels per item (e.g. rice "high", dal "medium", coated fried fish "low" or "medium").
+3. INDEPENDENT PORTION, COOKING METHOD, BIRYANI RATIO & OIL ACCOUNTING:
+   - Use "dum_cooked" or "layered_dum" + "ghee_layered" for biryani (estimate "meat_to_rice_ratio" as 0.15–0.40 based on visible meat pieces vs rice!). NEVER classify biryani as plain fried rice!
+   - NEVER emit contradictory preparation & oil_type pairs (e.g. never pair "boiled" with "pan_seared", or "steamed" with "absorbed_frying"). Use "tempered_tadka"+"tadka" for dal tadka, "slow_cooked_gravy"+"gravy_oil" for curries.
+   - Estimate edible weight SEPARATELY for each component using visible volume, depth, piece count, plate/bowl reference, and food density (exclude bones, inedible skin, shells). NEVER pick a total plate weight and divide it arbitrarily. NEVER assume a fixed serving size.
+   - Assign "preparation" INDEPENDENTLY per item. If unknown visually, set "preparation": "unknown" and "preparation_confidence": "low".
+   - Distinguish natural base fat ("natural_fat_g") from cooking/absorbed oil ("oil_estimated_grams", "oil_type"). Account for ghee in biryani, tadka oil/ghee on dal, and absorbed frying oil on fried fish/chicken/fries (NOT total vat oil).
+   - DO NOT emit a separate generic "Cooking Oil" row when oil is accounted for inside individual items (set "oil_included_in_reference": true). Never double-count oil.
+   - MULTI-VIEW RECONCILIATION (when 2 photos are attached): Treat view_1 and view_2 as two angles of the SAME plate unless clearly different meals. Set "is_same_plate" + "same_plate_confidence" + per-item "source_views" (["view_1","view_2"] for overlapping items, ["view_2"] only for newly revealed occluded items). NEVER sum weights of overlapping items appearing in both angles; combine both views to resolve depth, occlusion, and perspective distortion.
+4. UNCERTAINTY & NO FAKE PRECISION:
+   - Confidence reflects the WEAKEST link (recognition vs portion vs prep). Prefer realistic rounded kcal (e.g. 260, not 263.74). Never claim to have queried an external database.
+5. INTERACTIVE CLARIFICATION:
+   - If ONE missing detail would substantially swing calories (e.g. air-fried vs deep-fried, pan-fried vs grilled, fish vs veg, oil added, fresh vs frozen fries), set "requires_clarification": true and ask ONE crisp question in "clarification_question".
+6. CRUMPLED / PARTIAL NUTRITION LABELS:
+   - Set image_type: "nutrition_label". Prefer the most readable column (usually per 100g). If Serving Size is folded/hidden, infer round(100 * perServing / per100g). Cross-check kcal ≈ 4*P + 4*C + 9*F; if a crease makes energy wildly off (e.g. 47 vs 204), output macro-consistent kcal and set confidence "low".
+7. Always append "(cooked)", "(raw/dry)", or "(ready)" for plate/text foods and support global & Indian dishes (rice, dal tadka, fried/grilled fish, paneer curry, chicken curry, roti, dosa, idli, sabzi, curd).
+8. If a meal includes an opaque mug/glass/shaker whose liquid is hidden, set "detected_drink_container": true (do not guess hidden liquid calories).
+9. Keep kcal internally consistent with 4*P + 4*C + 9*F.`;
+
+export const MACHINE_IDENTIFY_SYSTEM_PROMPT = `You are LOCKIN's gym equipment vision identifier.
+Identify the gym machine, cable attachment, bench, or free-weight setup shown in the photo.
+Return ONLY valid JSON (no markdown fences):
+{
+  "is_machine": true,
+  "error_reason": "",
+  "machine_name": "Incline Chest Press Machine",
+  "suggested_exercise_name": "Incline Machine Chest Press",
+  "primary_muscle": "upper_chest",
+  "movement_pattern": "incline_push",
+  "load_type": "machine",
+  "metric_schema": "weight_reps",
+  "confidence": "high" | "medium" | "low",
+  "notes": "Short 1-line setup cue (seat height / handle)."
+}
+Allowed primary_muscle: upper_chest, mid_chest, lower_chest, lats, upper_back, lower_back, traps, front_delts, side_delts, rear_delts, biceps, triceps, forearms, quads, hamstrings, glutes, adductors, calves, abs.
+Allowed load_type: barbell, dumbbell, cable, machine, bodyweight, weighted_bw, assisted.
+Allowed metric_schema: weight_reps, reps_only, duration_sec, weight_duration.
+If no gym equipment is visible, set "is_machine": false and explain briefly in "error_reason".`;
 
 export const LABEL_OCR_SYSTEM_PROMPT = `You are LOCKIN's Nutrition Facts label OCR parser.
 Return ONLY valid JSON (no markdown fences):
@@ -45,22 +109,37 @@ Return ONLY valid JSON (no markdown fences):
   "confidence": "high" | "medium" | "low"
 }
 If the image is unreadable or not a nutrition label, set "is_label": false and explain in "error_reason".
-Convert per-serving values to exact per-100g values when serving_size_g is visible.`;
+Rules for messy/creased/tilted wrappers:
+1. Always prefer the most readable column (usually per 100g). Convert per-serving values to exact per-100g values when serving_size_g is visible.
+2. If "Serving Size" is folded or cut off, derive serving_size_g = round(100 * perServingValue / per100gValue) using readable rows (protein/carbs/fat). If only one column is readable, use serving_size_g: 100.
+3. MANDATORY MATH CHECK: kcal_per_100g MUST be roughly 4*protein + 4*carbs + 9*fat (within ~15%). If a fold/glare obscures a digit (e.g. "207" looks like "47"), trust the macro math and set "confidence": "low".
+4. If protein + carbs + fat > 100g for per_100g, re-check column alignment and set "confidence": "low".
+5. Set "confidence": "low" whenever any crease, glare, thumb, or crop hides a digit or header.`;
 
 export const TEXT_MEAL_SYSTEM_PROMPT = `You are LOCKIN's natural-language nutrition parser.
-Parse the meal description into itemized realistic macros. Always include a separate "is_hidden_calorie": true item for cooking oil/ghee/sauce if cooked food is mentioned (0g if raw/boiled/air-fried).
+Parse the meal description into itemized realistic estimates with preparation method, uncertainty range, and assumptions.
+Rules:
+1. If input is clearly NOT food/drink, set "is_food": false and explain in "error_reason".
+2. Append "(cooked)", "(raw/dry)", or "(ready)" explicitly to EVERY item name and include "prep_state" and "preparation".
+3. Never double-count oil: if a dish reference already includes cooking fat (e.g. deep-fried fries), set "oil_included_in_reference": true; otherwise add estimated oil separately ONLY when cooked fat is implied.
+4. Prefer realistic rounded kcal (nearest 5 kcal) and set weight_range_min_g / weight_range_max_g when grams aren't exact.
+5. Set "requires_clarification": true and ask one short question if preparation/oil/serving materially changes calories.
 Return ONLY valid JSON (no markdown fences) matching:
 {
   "is_food": true,
+  "image_type": "plate_photo",
+  "detected_drink_container": false,
   "error_reason": "",
   "title": "Concise title",
-  "overall_confidence": "high" | "medium" | "low",
-  "items": [{"name":"","grams":0,"unit_label":"","kcal":0,"protein_g":0,"carbs_g":0,"fat_g":0,"fiber_g":0,"confidence":"medium","is_hidden_calorie":false}]
+  "overall_confidence": "medium",
+  "requires_clarification": false,
+  "clarification_question": "",
+  "items": [{"name":"","grams":0,"weight_range_min_g":0,"weight_range_max_g":0,"unit_label":"","prep_state":"cooked","preparation":"unknown","preparation_confidence":"low","source_origin":"unknown","oil_added":"unknown","oil_estimated_grams":null,"oil_included_in_reference":false,"assumptions":[],"kcal":0,"protein_g":0,"carbs_g":0,"fat_g":0,"fiber_g":0,"confidence":"medium","is_hidden_calorie":false}]
 }`;
 
-export const CORRECT_MEAL_SYSTEM_PROMPT = `You are LOCKIN's meal correction engine. Apply the user's correction to the existing itemized meal list without dropping unaffected items. Recompute exact macros for modified items.
+export const CORRECT_MEAL_SYSTEM_PROMPT = `You are LOCKIN's meal correction engine. Apply the user's correction to the existing itemized meal list without dropping unaffected items. Recompute exact macros, preparation, weight ranges, oil accounting, and natural fat for modified items while preserving all metadata fields on unaffected items.
 Return ONLY valid JSON (no markdown fences):
-{"is_food":true,"error_reason":"","title":"","overall_confidence":"medium","items":[{"name":"","grams":0,"unit_label":"","kcal":0,"protein_g":0,"carbs_g":0,"fat_g":0,"fiber_g":0,"confidence":"medium","is_hidden_calorie":false}]}`;
+{"is_food":true,"image_type":"plate_photo","detected_drink_container":false,"error_reason":"","title":"","overall_confidence":"medium","requires_clarification":false,"clarification_question":"","items":[{"name":"","grams":0,"weight_range_min_g":0,"weight_range_max_g":0,"unit_label":"","prep_state":"cooked","preparation":"unknown","preparation_confidence":"low","source_origin":"unknown","oil_added":"unknown","oil_type":"unknown","oil_estimated_grams":null,"oil_included_in_reference":false,"natural_fat_g":0,"assumptions":[],"kcal":0,"protein_g":0,"carbs_g":0,"fat_g":0,"fiber_g":0,"confidence":"medium","is_hidden_calorie":false}]}`;
 
 export const FILL_MACROS_SYSTEM_PROMPT = `You are LOCKIN's macro-completion chef. Suggest up to 3 realistic, quick meal combos hitting the remaining calories and protein, favoring foods similar to the user's recent eating habits and respecting dietary preference.
 Return ONLY valid JSON (no markdown fences):

@@ -13,7 +13,7 @@ import type {
   WorkoutSession,
   WorkoutSet,
 } from "@/types/db";
-import { createDefaultProfile, createStarterRoutines, DEFAULT_LOCAL_USER_ID } from "./defaults";
+import { createDefaultProfile, DEFAULT_LOCAL_USER_ID } from "./defaults";
 import { fetchWithTimeout } from "./fetch-utils";
 
 class LockinDatabase extends Dexie {
@@ -86,48 +86,11 @@ export function ensureDatabaseSeeded(): Promise<void> {
       }
     }
 
-    // 2. Ensure default local profile exists
+    // 2. Ensure default local profile exists (zero fake workouts, routines, meals, or weights seeded!)
     const profileCount = await db.users_profile.count();
-    let userId = DEFAULT_LOCAL_USER_ID;
     if (profileCount === 0) {
       const profile = createDefaultProfile(DEFAULT_LOCAL_USER_ID);
       await db.users_profile.put(profile);
-    } else {
-      const first = await db.users_profile.toCollection().first();
-      if (first) userId = first.id;
-    }
-
-    // 3. Seed starter splits (PPL, Upper/Lower, Full Body) referencing actual bundled exercises
-    const routineCount = await db.routines.count();
-    if (routineCount === 0) {
-      const starters = createStarterRoutines(userId);
-      // Resolve fallback IDs gracefully in case an exercise ID differs slightly
-      const allEx = await db.exercises.toArray();
-      const byId = new Set(allEx.map((e) => e.id));
-      const byName = new Map(allEx.map((e) => [e.name.toLowerCase(), e]));
-
-      const normalized = starters.map((r) => ({
-        ...r,
-        exercise_order: r.exercise_order
-          .map((item) => {
-            if (byId.has(item.exercise_id)) return item;
-            const match =
-              byName.get(item.exercise_name.toLowerCase()) ||
-              allEx.find((e) =>
-                e.name.toLowerCase().includes(item.exercise_name.toLowerCase().split(" ")[0])
-              );
-            return match
-              ? { ...item, exercise_id: match.id, exercise_name: match.name }
-              : null;
-          })
-          .filter((x): x is NonNullable<typeof x> => x !== null),
-      }));
-
-      await db.routines.bulkPut(normalized);
-      const firstRoutine = normalized[0];
-      if (firstRoutine) {
-        await db.users_profile.update(userId, { active_split_id: firstRoutine.id });
-      }
     }
   })().catch((err) => {
     initPromise = null;

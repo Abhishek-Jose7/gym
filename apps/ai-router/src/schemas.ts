@@ -54,25 +54,127 @@ export function parseAndValidateJson<T>(raw: string, schema: z.ZodType<T>): T {
 
 export const ConfidenceSchema = z.enum(["high", "medium", "low"]);
 
+export const PreparationMethodSchema = z.enum([
+  "air_fried",
+  "deep_fried",
+  "pan_fried",
+  "baked",
+  "roasted",
+  "boiled",
+  "steamed",
+  "grilled",
+  "dum_cooked",
+  "layered_dum",
+  "slow_cooked_gravy",
+  "tempered_tadka",
+  "braised",
+  "raw",
+  "cooked",
+  "unknown",
+]);
+
+export const OilTypeSchema = z.enum([
+  "none",
+  "tadka",
+  "ghee_layered",
+  "biryani_ghee_oil",
+  "absorbed_frying",
+  "pan_seared",
+  "packaged_prefried",
+  "gravy_oil",
+  "marinade_brush",
+  "unknown",
+]);
+
+export const SourceViewSchema = z.enum(["view_1", "view_2"]);
+
+export const DecompositionPartSchema = z.object({
+  ingredient: z.string().min(1).max(80),
+  grams: z.number().min(0).max(5000),
+  share_pct: z.number().min(0).max(100),
+});
+
 export const MealItemOutputSchema = z.object({
   name: z.string().min(1).max(120),
   grams: z.number().min(0).max(5000),
+  weight_range_min_g: z.number().min(0).max(5000).optional(),
+  weight_range_max_g: z.number().min(0).max(5000).optional(),
   unit_label: z.string().max(48).optional().default(""),
-  kcal: z.number().min(0).max(10000),
-  protein_g: z.number().min(0).max(500),
-  carbs_g: z.number().min(0).max(1000),
-  fat_g: z.number().min(0).max(500),
-  fiber_g: z.number().min(0).max(200).optional().default(0),
+  prep_state: z.enum(["cooked", "raw", "dry", "ready"]).optional().default("cooked"),
+  preparation: PreparationMethodSchema.optional().default("unknown"),
+  preparation_confidence: ConfidenceSchema.optional().default("low"),
+  source_origin: z.enum(["homemade", "restaurant", "packaged", "unknown"]).optional().default("unknown"),
+  oil_added: z.enum(["yes", "no", "unknown"]).optional().default("unknown"),
+  oil_type: OilTypeSchema.optional().default("unknown"),
+  oil_estimated_grams: z.number().min(0).max(200).nullable().optional().default(null),
+  embedded_oil_grams: z.number().min(0).max(200).optional(),
+  extra_oil_grams: z.number().min(0).max(200).optional(),
+  oil_included_in_reference: z.boolean().optional().default(false),
+  oil_accounting: z
+    .enum(["included_in_macros", "added_separately", "not_applicable"])
+    .optional(),
+  natural_fat_g: z.number().min(0).max(500).optional(),
+  packaged_fat_g: z.number().min(0).max(500).optional(),
+  meat_to_rice_ratio: z.number().min(0).max(0.8).optional(),
+  decomposition: z.array(DecompositionPartSchema).max(6).optional(),
+  source_views: z.array(SourceViewSchema).max(2).optional(),
+  view_note: z.string().max(160).optional(),
+  is_fallback_match: z.boolean().optional(),
+  user_confirmed_weight: z.boolean().optional(),
+  source_reference: z.string().max(160).optional().default(""),
+  assumptions: z.array(z.string().max(180)).max(6).optional().default([]),
+  kcal: z.number().min(0).max(15000),
+  protein_g: z.number().min(0).max(1000),
+  carbs_g: z.number().min(0).max(2000),
+  fat_g: z.number().min(0).max(1000),
+  fiber_g: z.number().min(0).max(500).optional().default(0),
+  sugar_g: z.number().min(0).max(500).optional(),
+  saturated_fat_g: z.number().min(0).max(500).optional(),
   confidence: ConfidenceSchema.optional().default("medium"),
   is_hidden_calorie: z.boolean().optional().default(false),
 });
 
 export const MealAnalysisOutputSchema = z.object({
   is_food: z.boolean().default(true),
+  image_type: z.enum(["plate_photo", "nutrition_label", "order_screenshot"]).optional().default("plate_photo"),
+  detected_drink_container: z.boolean().optional().default(false),
   error_reason: z.string().max(240).optional().default(""),
   title: z.string().max(120).optional().default("Scanned Meal"),
   overall_confidence: ConfidenceSchema.optional().default("medium"),
+  views_received: z.number().int().min(1).max(2).optional(),
+  is_same_plate: z.boolean().optional(),
+  same_plate_confidence: ConfidenceSchema.optional(),
+  view_reconciliation_note: z.string().max(240).optional(),
+  total_weight_g: z.number().min(0).max(10000).optional(),
+  total_weight_range_min_g: z.number().min(0).max(10000).optional(),
+  total_weight_range_max_g: z.number().min(0).max(10000).optional(),
+  requires_clarification: z.boolean().optional().default(false),
+  clarification_question: z.string().max(180).optional().default(""),
   items: z.array(MealItemOutputSchema).max(40).default([]),
+});
+
+export const MachineIdentifyOutputSchema = z.object({
+  is_machine: z.boolean().default(true),
+  error_reason: z.string().max(240).optional().default(""),
+  machine_name: z.string().max(120).optional().default(""),
+  suggested_exercise_name: z.string().max(120).optional().default(""),
+  primary_muscle: z.string().max(40).optional().default("mid_chest"),
+  movement_pattern: z.string().max(50).optional().default("horizontal_push"),
+  load_type: z
+    .enum(["barbell", "dumbbell", "cable", "machine", "bodyweight", "weighted_bw", "assisted"])
+    .optional()
+    .default("machine"),
+  metric_schema: z
+    .enum(["weight_reps", "reps_only", "duration_sec", "weight_duration"])
+    .optional()
+    .default("weight_reps"),
+  confidence: ConfidenceSchema.optional().default("medium"),
+  notes: z.string().max(200).optional().default(""),
+});
+
+export const IdentifyMachineRequestSchema = z.object({
+  image_base64: z.string().min(20).max(280_000),
+  mime_type: z.enum(["image/webp", "image/jpeg", "image/png"]).default("image/webp"),
 });
 
 export type MealAnalysisOutput = z.infer<typeof MealAnalysisOutputSchema>;
@@ -148,6 +250,8 @@ export type FillMacrosOutput = z.infer<typeof FillMacrosOutputSchema>;
 export const AnalyzeMealRequestSchema = z.object({
   image_base64: z.string().min(20).max(280_000), // ~200 KB base64 WebP cap
   mime_type: z.enum(["image/webp", "image/jpeg", "image/png"]).default("image/webp"),
+  secondary_image_base64: z.string().min(20).max(280_000).optional(),
+  secondary_mime_type: z.enum(["image/webp", "image/jpeg", "image/png"]).optional(),
   context_hint: z.string().max(200).optional().default(""),
 });
 

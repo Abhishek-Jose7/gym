@@ -6,9 +6,14 @@ export const CredentialsSchema = z.object({
   username: z
     .string()
     .trim()
-    .min(3, "Username must be at least 3 characters")
-    .max(32, "Username must be at most 32 characters")
-    .regex(/^[a-zA-Z0-9_.-]+$/, "Use letters, numbers, _, ., or - only"),
+    .min(3, "Enter a valid email or username (at least 3 characters)")
+    .max(120, "Too long")
+    .refine(
+      (v) =>
+        /^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(v) ||
+        /^[a-zA-Z0-9_.-]+$/.test(v),
+      "Enter a valid email address or username"
+    ),
   password: z
     .string()
     .min(8, "Password must be at least 8 characters")
@@ -32,6 +37,10 @@ export interface AuthFailure {
 const PBKDF2_ITERATIONS = 100_000; // Cloudflare Workers Web Crypto max supported iteration count
 const JWT_ISSUER = "lockin-api";
 const TOKEN_TTL = "30d";
+// Fixed dummy PBKDF2 targets (16-byte salt, 32-byte digest) so unknown usernames
+// execute the exact same 100k-iteration check as existing accounts.
+const DUMMY_PASSWORD_SALT_B64 = "AAAAAAAAAAAAAAAAAAAAAA==";
+const DUMMY_PASSWORD_HASH_B64 = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 
 function bytesToB64(bytes: Uint8Array): string {
   let bin = "";
@@ -157,12 +166,12 @@ export async function loginUserInD1(
     .bind(username)
     .first<{ id: string; username: string; password_hash: string; password_salt: string }>();
 
-  if (!row) {
-    return { ok: false, status: 401, error: "INVALID_CREDENTIALS" };
-  }
-
-  const valid = await verifyPassword(password, row.password_hash, row.password_salt);
-  if (!valid) {
+  const valid = await verifyPassword(
+    password,
+    row ? row.password_hash : DUMMY_PASSWORD_HASH_B64,
+    row ? row.password_salt : DUMMY_PASSWORD_SALT_B64
+  );
+  if (!row || !valid) {
     return { ok: false, status: 401, error: "INVALID_CREDENTIALS" };
   }
 
@@ -198,6 +207,7 @@ export async function verifyAuth(
 
   try {
     const { payload } = await jwtVerify(token, secretBytes, {
+      issuer: JWT_ISSUER,
       audience: expectedAud,
       algorithms: ["HS256"],
     });

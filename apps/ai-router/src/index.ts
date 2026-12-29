@@ -3,6 +3,7 @@ import { D1CooldownStore } from "./cooldowns";
 import { buildCorsHeaders, isOriginAllowed, jsonResponse } from "./cors";
 import { pullRecordsFromD1, pushRecordsToD1, SyncPushRequestSchema } from "./d1-sync";
 import { getDailyCap, timingSafeEqualStr, type Env } from "./env";
+import { sanitizeLabelOcrOutput, sanitizeMealAnalysisOutput } from "./nutrition-math";
 import {
   buildCorrectMealPrompt,
   buildFillMacrosPrompt,
@@ -11,11 +12,12 @@ import {
   CORRECT_MEAL_SYSTEM_PROMPT,
   FILL_MACROS_SYSTEM_PROMPT,
   LABEL_OCR_SYSTEM_PROMPT,
+  MACHINE_IDENTIFY_SYSTEM_PROMPT,
   MEAL_VISION_SYSTEM_PROMPT,
   TEXT_MEAL_SYSTEM_PROMPT,
 } from "./prompts";
 import { buildTextCoachProviders, buildVisionProviders } from "./providers";
-import { consumeUserDailyCap } from "./rate-limit";
+import { consumeAuthThrottle, consumeUserDailyCap } from "./rate-limit";
 import { AllRoutesExhaustedError, routeWithMultiModelFailover } from "./router";
 import {
   AnalyzeMealRequestSchema,
@@ -25,7 +27,9 @@ import {
   FillMacrosOutputSchema,
   FillMacrosRequestSchema,
   GenerateVisualRequestSchema,
+  IdentifyMachineRequestSchema,
   LabelOcrOutputSchema,
+  MachineIdentifyOutputSchema,
   MealAnalysisOutputSchema,
   OcrLabelRequestSchema,
   parseAndValidateJson,
@@ -87,8 +91,26 @@ export default {
       return jsonResponse({ cooldowns: cooldowns.results, alerts: alerts.results }, 200, cors);
     }
 
-    // Zero-email D1 Auth routes (public)
+    // Zero-email D1 Auth routes (public, protected by per-IP sliding-window D1 throttle)
     if ((path === "/api/auth/register" || path === "/api/auth/login") && request.method === "POST") {
+      const clientIp = request.headers.get("CF-Connecting-IP") || "unknown";
+      const isReg = path === "/api/auth/register";
+      const throttle = await consumeAuthThrottle(
+        env.DB,
+        `${isReg ? "reg" : "login"}:${clientIp}`,
+        isReg ? 10 : 20,
+        isReg ? 3_600_000 : 15 * 60_000
+      ).catch(() => ({ allowed: true, retryAfterSec: 0 }));
+      if (!throttle.allowed) {
+        const res = jsonResponse(
+          { error: "TOO_MANY_AUTH_ATTEMPTS", message: "Too many attempts. Please wait a bit and try again." },
+          429,
+          cors
+        );
+        res.headers.set("Retry-After", String(throttle.retryAfterSec));
+        return res;
+      }
+
       let body: unknown;
       try {
         body = await request.json();
@@ -114,10 +136,43 @@ export default {
       return jsonResponse({ token: out.token, user: out.user }, path === "/api/auth/register" ? 201 : 200, cors);
     }
 
+    if (path === "/api/auth/providers" && request.method === "GET") {
+      return jsonResponse(
+        {
+          email: true,
+          google: Boolean(env.GOOGLE_CLIENT_ID),
+          googleClientId: env.GOOGLE_CLIENT_ID || null,
+        },
+        200,
+        cors
+      );
+    }
+
     if (path === "/api/auth/me" && request.method === "GET") {
       const auth = await verifyAuth(request, env);
       if (!auth.ok) return jsonResponse({ error: auth.error }, auth.status, cors);
       return jsonResponse({ user: { id: auth.userId, username: auth.username ?? null }, mode: auth.mode }, 200, cors);
+    }
+
+    if (path === "/api/auth/me" && request.method === "DELETE") {
+      const auth = await verifyAuth(request, env);
+      if (!auth.ok) return jsonResponse({ error: auth.error }, auth.status, cors);
+      await env.DB.batch([
+        env.DB.prepare("DELETE FROM sync_records WHERE user_id = ?1").bind(auth.userId),
+        env.DB.prepare("DELETE FROM user_daily_usage WHERE user_id = ?1").bind(auth.userId),
+        env.DB.prepare("DELETE FROM users WHERE id = ?1").bind(auth.userId),
+      ]);
+      return jsonResponse({ ok: true, deleted: true }, 200, cors);
+    }
+
+    if (path === "/api/auth/reset-data" && request.method === "POST") {
+      const auth = await verifyAuth(request, env);
+      if (!auth.ok) return jsonResponse({ error: auth.error }, auth.status, cors);
+      await env.DB.batch([
+        env.DB.prepare("DELETE FROM sync_records WHERE user_id = ?1").bind(auth.userId),
+        env.DB.prepare("DELETE FROM user_daily_usage WHERE user_id = ?1").bind(auth.userId),
+      ]);
+      return jsonResponse({ ok: true, reset: true }, 200, cors);
     }
 
     if (path === "/api/sync/pull" && request.method === "GET") {
@@ -162,7 +217,7 @@ export default {
           return jsonResponse({ error: "INVALID_REQUEST", issues: parsed.error.issues }, 400, cors);
         }
 
-        const cap = getDailyCap(env.MAX_MEAL_SCANS_PER_DAY, 12);
+        const cap = getDailyCap(env.MAX_MEAL_SCANS_PER_DAY, 8);
         const quota = await consumeUserDailyCap(env.DB, auth.userId, "meal_scan", cap);
         if (!quota.allowed) {
           return jsonResponse(
@@ -179,9 +234,15 @@ export default {
         }
 
         const cleanB64 = stripDataUrlPrefix(parsed.data.image_base64);
+        const cleanSecondaryB64 = parsed.data.secondary_image_base64
+          ? stripDataUrlPrefix(parsed.data.secondary_image_base64)
+          : undefined;
+        const multiAngleNote = cleanSecondaryB64
+          ? " TWO photos of the SAME meal from different angles are attached — combine both views to estimate food depth, height, bowl/plate volume, piece count, and hidden oil/fillings. Do NOT double-count items that appear in both photos."
+          : "";
         const userText = parsed.data.context_hint
-          ? `Analyze this meal photo. Context hint from user: "${parsed.data.context_hint}"`
-          : "Analyze this meal photo and include a hidden calorie item for cooking oil/ghee/sauces.";
+          ? `Analyze this meal photo component by component.${multiAngleNote} User hint: "${parsed.data.context_hint}". Return separate items with independent edible weights, cooking methods, and per-item oil estimates.`
+          : `Identify every distinct food component on the plate separately (carb base, dal/curry, fish/meat/paneer/egg protein piece, vegetables, sides).${multiAngleNote} Do not classify solely by color/coating; inspect texture and structure. Estimate edible weight, cooking method, and oil independently per item without adding a separate duplicate oil row.`;
 
         const result = await routeWithMultiModelFailover(
           env,
@@ -193,8 +254,10 @@ export default {
             userText,
             imageBase64: cleanB64,
             imageMimeType: parsed.data.mime_type,
-            maxTokens: 900,
-            temperature: 0.15,
+            secondaryImageBase64: cleanSecondaryB64,
+            secondaryImageMimeType: parsed.data.secondary_mime_type ?? parsed.data.mime_type,
+            maxTokens: 1600,
+            temperature: 0.1,
             jsonMode: true,
           },
           (raw) => parseAndValidateJson(raw, MealAnalysisOutputSchema),
@@ -213,11 +276,57 @@ export default {
           }) ?? Promise.resolve()
         );
 
-        return jsonResponse(
+        const sanitized = sanitizeMealAnalysisOutput(
           {
             ...result.data,
+            views_received: cleanSecondaryB64 ? 2 : 1,
+          },
+          "No food, nutrition label, or receipt detected in this photo."
+        );
+
+        return jsonResponse(
+          {
+            ...sanitized,
             _meta: { provider: result.provider, model: result.model, quota_used: quota.used, quota_limit: quota.limit },
           },
+          200,
+          cors
+        );
+      }
+
+      if (path === "/api/identify-machine") {
+        const parsed = IdentifyMachineRequestSchema.safeParse(bodyJson);
+        if (!parsed.success) {
+          return jsonResponse({ error: "INVALID_REQUEST", issues: parsed.error.issues }, 400, cors);
+        }
+        const cap = getDailyCap(env.MAX_MEAL_SCANS_PER_DAY, 8);
+        const quota = await consumeUserDailyCap(env.DB, auth.userId, "meal_scan", cap);
+        if (!quota.allowed) {
+          return jsonResponse(
+            { error: "429_USER_DAILY_CAP", bucket: "meal_scan", limit: quota.limit, reset_at: quota.resetAtIso },
+            429,
+            cors
+          );
+        }
+        const result = await routeWithMultiModelFailover(
+          env,
+          store,
+          buildVisionProviders(env),
+          {
+            kind: "vision",
+            systemPrompt: MACHINE_IDENTIFY_SYSTEM_PROMPT,
+            userText: "Identify this gym machine or exercise equipment and map it to its primary muscle and movement pattern.",
+            imageBase64: stripDataUrlPrefix(parsed.data.image_base64),
+            imageMimeType: parsed.data.mime_type,
+            maxTokens: 400,
+            temperature: 0.1,
+            jsonMode: true,
+          },
+          (raw) => parseAndValidateJson(raw, MachineIdentifyOutputSchema),
+          { endpoint: path, timeoutMs: 14_000 }
+        );
+        return jsonResponse(
+          { ...result.data, _meta: { provider: result.provider, model: result.model } },
           200,
           cors
         );
@@ -229,7 +338,7 @@ export default {
           return jsonResponse({ error: "INVALID_REQUEST", issues: parsed.error.issues }, 400, cors);
         }
 
-        const cap = getDailyCap(env.MAX_MEAL_SCANS_PER_DAY, 12);
+        const cap = getDailyCap(env.MAX_MEAL_SCANS_PER_DAY, 8);
         const quota = await consumeUserDailyCap(env.DB, auth.userId, "meal_scan", cap);
         if (!quota.allowed) {
           return jsonResponse(
@@ -257,8 +366,9 @@ export default {
           { endpoint: path, timeoutMs: 14_000 }
         );
 
+        const sanitizedLabel = sanitizeLabelOcrOutput(result.data);
         return jsonResponse(
-          { ...result.data, _meta: { provider: result.provider, model: result.model } },
+          { ...sanitizedLabel, _meta: { provider: result.provider, model: result.model } },
           200,
           cors
         );
@@ -270,11 +380,17 @@ export default {
           return jsonResponse({ error: "INVALID_REQUEST", issues: parsed.error.issues }, 400, cors);
         }
 
-        const cap = getDailyCap(env.MAX_MEAL_SCANS_PER_DAY, 12);
-        const quota = await consumeUserDailyCap(env.DB, auth.userId, "meal_scan", cap);
+        const cap = getDailyCap(env.MAX_MEAL_TEXT_PER_DAY, 25);
+        const quota = await consumeUserDailyCap(env.DB, auth.userId, "meal_text", cap);
         if (!quota.allowed) {
           return jsonResponse(
-            { error: "429_USER_DAILY_CAP", bucket: "meal_scan", limit: quota.limit, reset_at: quota.resetAtIso },
+            {
+              error: "429_USER_DAILY_CAP",
+              bucket: "meal_text",
+              limit: quota.limit,
+              reset_at: quota.resetAtIso,
+              message: `Daily text meal cap (${quota.limit}/day) reached. Resets at ${quota.resetAtIso}.`,
+            },
             429,
             cors
           );
@@ -288,16 +404,21 @@ export default {
             kind: "text",
             systemPrompt: TEXT_MEAL_SYSTEM_PROMPT,
             userText: parsed.data.text,
-            maxTokens: 700,
-            temperature: 0.15,
+            maxTokens: 1100,
+            temperature: 0.1,
             jsonMode: true,
           },
           (raw) => parseAndValidateJson(raw, MealAnalysisOutputSchema),
           { endpoint: path, timeoutMs: 8_000 }
         );
 
+        const sanitizedText = sanitizeMealAnalysisOutput(
+          result.data,
+          "No food items recognized in that description."
+        );
+
         return jsonResponse(
-          { ...result.data, _meta: { provider: result.provider, model: result.model } },
+          { ...sanitizedText, _meta: { provider: result.provider, model: result.model } },
           200,
           cors
         );
@@ -327,7 +448,7 @@ export default {
             kind: "text",
             systemPrompt: CORRECT_MEAL_SYSTEM_PROMPT,
             userText: buildCorrectMealPrompt(parsed.data),
-            maxTokens: 750,
+            maxTokens: 1200,
             temperature: 0.1,
             jsonMode: true,
           },
@@ -335,8 +456,13 @@ export default {
           { endpoint: path, timeoutMs: 8_000 }
         );
 
+        const sanitizedText = sanitizeMealAnalysisOutput(
+          result.data,
+          "No food items recognized in that description."
+        );
+
         return jsonResponse(
-          { ...result.data, _meta: { provider: result.provider, model: result.model } },
+          { ...sanitizedText, _meta: { provider: result.provider, model: result.model } },
           200,
           cors
         );
@@ -470,8 +596,8 @@ export default {
 
         const styledPrompt =
           parsed.data.kind === "exercise_icon"
-            ? `minimalist flat vector icon on pure OLED black #0A0A0A background, emerald green #10B981 glowing accent lines, clean athletic gym silhouette, no text: ${parsed.data.prompt}`
-            : `dark minimalist luxury athletic badge emblem on #0A0A0A OLED background with #10B981 emerald geometric accents, crisp high contrast, no text: ${parsed.data.prompt}`;
+            ? `minimalist flat vector icon on pure black #050505 background, crisp white and sky blue #38BDF8 clean geometric lines, athletic gym silhouette, no text: ${parsed.data.prompt}`
+            : `dark minimalist luxury athletic badge emblem on #050505 black background with crisp white and sky blue #38BDF8 geometric accents, high contrast, no text: ${parsed.data.prompt}`;
 
         try {
           const out = (await (env.AI.run as (m: string, input: unknown) => Promise<{ image?: string }>)(
@@ -510,9 +636,8 @@ export default {
       if (err instanceof AllRoutesExhaustedError) {
         return jsonResponse(
           {
-            error: "ALL_AI_ROUTES_EXHAUSTED",
-            message: "All free-tier AI providers are currently cooling down. Local offline rules remain active.",
-            attempts: err.attempts.slice(-12),
+            error: "SCAN_TEMPORARILY_UNAVAILABLE",
+            message: "Could not scan right now — try again in a minute or log it by typing.",
           },
           503,
           cors

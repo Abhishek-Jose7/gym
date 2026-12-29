@@ -7,6 +7,7 @@ export interface Env {
   ALLOW_DEV_BYPASS_AUTH?: string;
   JWT_AUDIENCE?: string;
   MAX_MEAL_SCANS_PER_DAY?: string;
+  MAX_MEAL_TEXT_PER_DAY?: string;
   MAX_COACH_CALLS_PER_DAY?: string;
   MAX_VISUALS_PER_DAY?: string;
 
@@ -18,6 +19,7 @@ export interface Env {
   VAAYA_KEYS?: string;
   OPENROUTER_KEYS?: string;
   ADMIN_TOKEN?: string;
+  GOOGLE_CLIENT_ID?: string;
 }
 
 /**

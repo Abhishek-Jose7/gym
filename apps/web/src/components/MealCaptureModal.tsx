@@ -2,25 +2,27 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
+  AlertCircle,
   Camera,
   Copy,
   FileText,
   Loader2,
+  MessageSquareText,
   ScanBarcode,
   Search,
-  Sparkles,
   Upload,
-  WifiOff,
   X,
 } from "lucide-react";
 import { analyzeMealPhoto, ocrNutritionLabel, parseMealText } from "@/lib/ai-client";
 import { isLateNightWindow, toLogicalDate, yesterdayLogicalDate } from "@/lib/date";
 import { db } from "@/lib/db";
 import { lookupBarcodeWithFallback, searchFoodsGrounded } from "@/lib/food-apis";
+import { ensurePrepStateLabel, inferPrepState, isConvertibleStaple } from "@/lib/food-utils";
 import { compressImageForAi } from "@/lib/image";
+import { ALL_MEAL_SLOTS, inferDefaultMealSlot } from "@/lib/reminders";
 import { uuidv7 } from "@/lib/uuid";
 import type { MealDraft } from "./MealReviewSheet";
-import type { CachedFoodRecord, MealLog, MealSlot } from "@/types/db";
+import type { CachedFoodRecord, MealLog, MealSlot, UserProfile } from "@/types/db";
 
 export type CaptureInitialMode = "photo" | "barcode" | "text" | "search" | "staples";
 
@@ -28,6 +30,8 @@ interface MealCaptureModalProps {
   open: boolean;
   initialMode: CaptureInitialMode;
   userId: string;
+  profile: UserProfile;
+  todayMeals: MealLog[];
   onClose: () => void;
   onDraftReady: (draft: MealDraft) => void;
   onPendingSaved: (msg: string) => void;
@@ -36,10 +40,22 @@ interface MealCaptureModalProps {
   onCopyYesterday: (logicalDate: string) => Promise<void>;
 }
 
+function formatSearchFoodLabel(food: CachedFoodRecord): { displayName: string; prepHint?: string } {
+  if (!isConvertibleStaple(food.name)) return { displayName: food.name };
+  const state = inferPrepState(food.name);
+  const label = state === "raw" || state === "dry" ? "raw/dry" : "cooked";
+  return {
+    displayName: ensurePrepStateLabel(food.name, state),
+    prepHint: label,
+  };
+}
+
 export function MealCaptureModal({
   open,
   initialMode,
   userId,
+  profile,
+  todayMeals,
   onClose,
   onDraftReady,
   onPendingSaved,
@@ -52,11 +68,22 @@ export function MealCaptureModal({
   const [logicalDate, setLogicalDate] = useState<string>(() => toLogicalDate());
   const [lateNightPrompt, setLateNightPrompt] = useState(false);
 
-  // Photo state
-  const fileRef = useRef<HTMLInputElement>(null);
-  const labelFileRef = useRef<HTMLInputElement>(null);
+  // Photo state (separate camera vs library inputs so Android/iOS both work cleanly!)
+  const cameraFileRef = useRef<HTMLInputElement>(null);
+  const libraryFileRef = useRef<HTMLInputElement>(null);
+  const cameraFileRef2 = useRef<HTMLInputElement>(null);
+  const libraryFileRef2 = useRef<HTMLInputElement>(null);
+  const labelCameraRef = useRef<HTMLInputElement>(null);
+  const labelLibraryRef = useRef<HTMLInputElement>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [compressed, setCompressed] = useState<{
+    base64: string;
+    mimeType: "image/webp" | "image/jpeg";
+    byteSize: number;
+    dataUrl: string;
+  } | null>(null);
+  const [previewUrl2, setPreviewUrl2] = useState<string | null>(null);
+  const [compressed2, setCompressed2] = useState<{
     base64: string;
     mimeType: "image/webp" | "image/jpeg";
     byteSize: number;
@@ -77,23 +104,23 @@ export function MealCaptureModal({
 
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const wasOpenRef = useRef(false);
 
   useEffect(() => {
-    if (open) {
+    if (open && !wasOpenRef.current) {
       setMode(initialMode);
       setErrorMsg(null);
       setBarcodeMiss(false);
       setLateNightPrompt(isLateNightWindow());
       setLogicalDate(toLogicalDate());
-      const hr = new Date().getHours();
-      setMealSlot(hr < 11 ? "breakfast" : hr < 15 ? "lunch" : hr < 18 ? "snack" : "dinner");
-    } else {
+      setMealSlot(inferDefaultMealSlot({ profile, todayMeals }));
+    } else if (!open) {
       stopScanner();
     }
-    return () => {
-      stopScanner();
-    };
-  }, [open, initialMode]);
+    wasOpenRef.current = open;
+  }, [open, initialMode, profile, todayMeals]);
+
+  useEffect(() => () => stopScanner(), []);
 
   useEffect(() => {
     if (!open || mode !== "search") return;
@@ -120,21 +147,27 @@ export function MealCaptureModal({
 
   if (!open) return null;
 
-  const handlePhotoPicked = async (file: File | undefined) => {
+  const handlePhotoPicked = async (file: File | undefined, slot: 1 | 2 = 1) => {
     if (!file) return;
     setErrorMsg(null);
     setLoading(true);
     try {
-      const res = await compressImageForAi(file, 768, 0.78);
-      setCompressed({
+      const res = await compressImageForAi(file, 1024, 0.8);
+      const next = {
         base64: res.base64,
         mimeType: res.mimeType,
         byteSize: res.byteSize,
         dataUrl: res.dataUrl,
-      });
-      setPreviewUrl(res.dataUrl);
+      };
+      if (slot === 2) {
+        setCompressed2(next);
+        setPreviewUrl2(res.dataUrl);
+      } else {
+        setCompressed(next);
+        setPreviewUrl(res.dataUrl);
+      }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Could not process image.");
+      setErrorMsg(err instanceof Error ? err.message : "Could not load photo.");
     } finally {
       setLoading(false);
     }
@@ -148,10 +181,17 @@ export function MealCaptureModal({
       const res = await analyzeMealPhoto({
         imageBase64: compressed.base64,
         mimeType: compressed.mimeType,
+        ...(compressed2
+          ? { secondaryImageBase64: compressed2.base64, secondaryMimeType: compressed2.mimeType }
+          : {}),
         contextHint: contextHint.trim(),
       });
-      if (!res.is_food) {
-        setErrorMsg(res.error_reason || "Photo looks unclear or non-food. Retake in better lighting or type the meal.");
+      const realItems = (res.items ?? []).filter((it) => !it.is_hidden_calorie);
+      if (!res.is_food || res.items.length === 0 || realItems.length === 0) {
+        setErrorMsg(
+          res.error_reason?.trim() ||
+            "No food, nutrition label, or receipt detected in this photo. Try retaking it or type the meal."
+        );
         return;
       }
       onDraftReady({
@@ -159,16 +199,28 @@ export function MealCaptureModal({
         meal_slot: mealSlot,
         source: "photo",
         ai_confidence: res.overall_confidence ?? "medium",
+        imageType: res.image_type,
+        sanityWarning: res.sanity_warning,
+        requiresClarification: res.requires_clarification,
+        clarificationQuestion: res.clarification_question,
+        detectedDrinkContainer: res.detected_drink_container,
+        viewsReceived: res.views_received ?? (compressed2 ? 2 : 1),
+        isSamePlate: res.is_same_plate,
+        samePlateConfidence: res.same_plate_confidence,
+        viewReconciliationNote: res.view_reconciliation_note,
         items: res.items,
         thumbDataUrl: compressed.dataUrl,
         logicalDate,
       });
       setPreviewUrl(null);
       setCompressed(null);
+      setPreviewUrl2(null);
+      setCompressed2(null);
       setContextHint("");
       onClose();
     } catch (err) {
-      // PRD Section 8.1: Save offline photo locally as "Pending AI Scan" instead of crashing!
+      const errMsg = err instanceof Error ? err.message : "";
+      const needsAuth = /MISSING_BEARER_TOKEN|INVALID_TOKEN|UNAUTHORIZED/i.test(errMsg);
       const blobKey = `meal-thumb-${uuidv7()}`;
       const now = new Date().toISOString();
       await Promise.all([
@@ -185,7 +237,7 @@ export function MealCaptureModal({
           logged_at: now,
           meal_slot: mealSlot,
           source: "pending_ai",
-          title: contextHint.trim() || "Pending AI Scan",
+          title: contextHint.trim() || "Saved photo (waiting to scan)",
           local_thumb_blob_key: blobKey,
           pending_context_hint: contextHint.trim() || null,
           total_kcal: 0,
@@ -202,7 +254,9 @@ export function MealCaptureModal({
         }),
       ]);
       onPendingSaved(
-        `Saved locally as "Pending AI Scan" (${err instanceof Error ? err.message : "offline"}). Retry anytime once online.`
+        needsAuth
+          ? "Saved locally — sign in from Settings, then tap Retry on Today."
+          : "Saved locally — tap Retry on Today once you're back online."
       );
       setPreviewUrl(null);
       setCompressed(null);
@@ -220,8 +274,9 @@ export function MealCaptureModal({
     setErrorMsg(null);
     try {
       const res = await parseMealText(q);
-      if (!res.is_food || res.items.length === 0) {
-        setErrorMsg(res.error_reason || "Could not parse food items from that description.");
+      const realItems = (res.items ?? []).filter((it) => !it.is_hidden_calorie);
+      if (!res.is_food || res.items.length === 0 || realItems.length === 0) {
+        setErrorMsg(res.error_reason?.trim() || "Couldn't find any food in that description.");
         return;
       }
       onDraftReady({
@@ -229,15 +284,22 @@ export function MealCaptureModal({
         meal_slot: mealSlot,
         source: "text",
         ai_confidence: res.overall_confidence ?? "medium",
+        imageType: res.image_type,
+        sanityWarning: res.sanity_warning,
+        requiresClarification: res.requires_clarification,
+        clarificationQuestion: res.clarification_question,
+        detectedDrinkContainer: res.detected_drink_container,
+        viewsReceived: 1,
+        isSamePlate: res.is_same_plate,
+        samePlateConfidence: res.same_plate_confidence,
+        viewReconciliationNote: res.view_reconciliation_note,
         items: res.items,
         logicalDate,
       });
       setFreeText("");
       onClose();
-    } catch (err) {
-      setErrorMsg(
-        `AI text parser unavailable (${err instanceof Error ? err.message : "offline"}). Try Search or Manual entry.`
-      );
+    } catch {
+      setErrorMsg("Couldn't look that up right now. Try Search or enter manually below.");
     } finally {
       setLoading(false);
     }
@@ -253,7 +315,7 @@ export function MealCaptureModal({
       const found = await lookupBarcodeWithFallback(code);
       if (!found) {
         setBarcodeMiss(true);
-        setErrorMsg("Barcode not found in Open Food Facts or USDA. Snap the Nutrition Facts label below!");
+        setErrorMsg("Barcode not found. Snap the nutrition label below to read it directly.");
         return;
       }
       const ratio = found.serving_size_g / 100;
@@ -303,7 +365,7 @@ export function MealCaptureModal({
       );
     } catch {
       setScannerActive(false);
-      setErrorMsg("Camera unavailable — enter barcode digits manually or upload a Nutrition Facts label.");
+      setErrorMsg("Camera unavailable — type the barcode number or snap the nutrition label.");
     }
   };
 
@@ -312,24 +374,23 @@ export function MealCaptureModal({
     setLoading(true);
     setErrorMsg(null);
     try {
-      const img = await compressImageForAi(file, 768, 0.82);
+      const img = await compressImageForAi(file, 1024, 0.85);
       const res = await ocrNutritionLabel({
         imageBase64: img.base64,
         mimeType: img.mimeType,
       });
       if (!res.is_label) {
-        setErrorMsg(res.error_reason || "Could not read a nutrition facts label in that photo.");
+        setErrorMsg(res.error_reason || "Couldn't read a nutrition label in that photo.");
         return;
       }
       const servingG = res.serving_size_g || 100;
       const ratio = servingG / 100;
-      // Cache locally for future instant offline barcode lookup
       const cacheId = barcodeInput.trim() ? `ocr:${barcodeInput.trim()}` : `ocr:${uuidv7()}`;
       await db.food_cache.put({
         id: cacheId,
         source: "label_ocr",
         barcode: barcodeInput.trim() || null,
-        name: res.product_name || "Scanned Label Product",
+        name: res.product_name || "Scanned Product",
         brand: "",
         serving_size_g: servingG,
         kcal_per_100g: res.kcal_per_100g,
@@ -344,6 +405,8 @@ export function MealCaptureModal({
         meal_slot: mealSlot,
         source: "label_ocr",
         ai_confidence: res.confidence ?? "medium",
+        imageType: "nutrition_label",
+        sanityWarning: res.sanity_warning,
         logicalDate,
         thumbDataUrl: img.dataUrl,
         items: [
@@ -362,8 +425,8 @@ export function MealCaptureModal({
         ],
       });
       onClose();
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Label OCR failed.");
+    } catch {
+      setErrorMsg("Couldn't read that label right now. Try entering it manually.");
     } finally {
       setLoading(false);
     }
@@ -373,32 +436,36 @@ export function MealCaptureModal({
   const yesterday = yesterdayLogicalDate();
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end justify-center" onClick={onClose}>
+    <div
+      className="fixed inset-0 z-50 bg-black/45 flex items-end justify-center"
+      onClick={onClose}
+    >
       <div
-        className="w-full max-w-lg max-h-[92vh] overflow-y-auto rounded-t-3xl bg-[#141416] border-t border-x border-[#242428] p-5 pb-safe"
+        className="w-full max-w-lg max-h-[92vh] overflow-y-auto rounded-t-2xl bg-[var(--bg)] border-t border-[var(--border)] p-5 pb-safe text-[var(--ink)]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between mb-3">
-          <h2 className="text-base font-bold">Log Meal</h2>
+          <h2 className="text-base font-semibold tracking-tight">Log meal</h2>
           <button
             type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-full bg-[#0A0A0A] border border-[#242428] flex items-center justify-center text-[#A1A1AA]"
+            aria-label="Close"
+            className="w-8 h-8 rounded-lg ui-subtle flex items-center justify-center text-[var(--ink-2)]"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Late-Night Logging Pill (00:00–03:59 local time, PRD Section 8.3) */}
+        {/* Late-Night Logging */}
         {lateNightPrompt && (
-          <div className="mb-3 p-2.5 rounded-xl bg-[#F59E0B]/10 border border-[#F59E0B]/35 flex items-center justify-between gap-2 text-xs">
-            <span className="text-[#F59E0B]">Late-night snack? Log to:</span>
+          <div className="mb-3 p-3 rounded-xl bg-[var(--amber-bg)] flex items-center justify-between gap-2 text-xs text-[var(--amber)]">
+            <span>Late-night meal? Log under:</span>
             <div className="flex gap-1.5">
               <button
                 type="button"
                 onClick={() => setLogicalDate(yesterday)}
-                className={`px-2.5 py-1 rounded-lg font-semibold ${
-                  logicalDate === yesterday ? "bg-[#F59E0B] text-[#0A0A0A]" : "bg-[#0A0A0A] text-[#A1A1AA]"
+                className={`px-2.5 py-1 rounded-md font-medium ${
+                  logicalDate === yesterday ? "btn-electric" : "ui-card text-[var(--ink-2)]"
                 }`}
               >
                 Yesterday
@@ -406,8 +473,8 @@ export function MealCaptureModal({
               <button
                 type="button"
                 onClick={() => setLogicalDate(today)}
-                className={`px-2.5 py-1 rounded-lg font-semibold ${
-                  logicalDate === today ? "bg-[#F59E0B] text-[#0A0A0A]" : "bg-[#0A0A0A] text-[#A1A1AA]"
+                className={`px-2.5 py-1 rounded-md font-medium ${
+                  logicalDate === today ? "btn-electric" : "ui-card text-[var(--ink-2)]"
                 }`}
               >
                 Today
@@ -416,17 +483,17 @@ export function MealCaptureModal({
           </div>
         )}
 
-        {/* Meal Slot Pills */}
+        {/* Meal Slot Row */}
         <div className="flex gap-1.5 overflow-x-auto pb-2 mb-3">
-          {(["breakfast", "lunch", "dinner", "snack", "pre_workout", "post_workout"] as MealSlot[]).map((slot) => (
+          {ALL_MEAL_SLOTS.map((slot) => (
             <button
               key={slot}
               type="button"
               onClick={() => setMealSlot(slot)}
-              className={`shrink-0 px-2.5 py-1 rounded-full text-[11px] font-medium capitalize border ${
+              className={`shrink-0 px-2.5 py-1 rounded-md text-[11px] font-medium capitalize border transition ${
                 mealSlot === slot
-                  ? "bg-[#10B981]/15 border-[#10B981] text-[#10B981]"
-                  : "bg-[#0A0A0A] border-[#242428] text-[#71717A]"
+                  ? "bg-[var(--cta-bg)] border-[var(--cta-bg)] text-[var(--cta-ink)]"
+                  : "ui-subtle text-[var(--ink-2)]"
               }`}
             >
               {slot.replace("_", " ")}
@@ -435,13 +502,13 @@ export function MealCaptureModal({
         </div>
 
         {/* Mode Switcher */}
-        <div className="grid grid-cols-5 gap-1 p-1 rounded-xl bg-[#0A0A0A] border border-[#242428] mb-4">
+        <div className="grid grid-cols-5 gap-1 p-1 rounded-xl ui-subtle mb-4">
           {(
             [
               ["photo", "Photo", Camera],
-              ["text", "Text", Sparkles],
-              ["barcode", "Scan", ScanBarcode],
-              ["search", "DB", Search],
+              ["text", "Type", MessageSquareText],
+              ["barcode", "Barcode", ScanBarcode],
+              ["search", "Search", Search],
               ["staples", "Copy", Copy],
             ] as const
           ).map(([id, label, Icon]) => (
@@ -453,8 +520,10 @@ export function MealCaptureModal({
                 setMode(id);
                 setErrorMsg(null);
               }}
-              className={`flex flex-col items-center gap-0.5 py-2 rounded-lg text-[10px] font-semibold transition ${
-                mode === id ? "bg-[#141416] text-[#10B981] border border-[#242428]" : "text-[#71717A]"
+              className={`flex flex-col items-center gap-0.5 py-2 rounded-lg text-[10px] font-medium transition ${
+                mode === id
+                  ? "bg-[var(--surface)] text-[var(--ink)] border border-[var(--border)] font-semibold"
+                  : "text-[var(--ink-3)]"
               }`}
             >
               <Icon className="w-3.5 h-3.5" />
@@ -464,8 +533,8 @@ export function MealCaptureModal({
         </div>
 
         {errorMsg && (
-          <div className="mb-3 p-3 rounded-xl bg-[#F59E0B]/10 border border-[#F59E0B]/30 text-xs text-[#F59E0B] flex items-start gap-2">
-            <WifiOff className="w-4 h-4 shrink-0 mt-0.5" />
+          <div className="mb-3 p-3 rounded-xl bg-[var(--amber-bg)] text-xs text-[var(--amber)] flex items-start gap-2 leading-relaxed">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
             <span>{errorMsg}</span>
           </div>
         )}
@@ -474,61 +543,175 @@ export function MealCaptureModal({
         {mode === "photo" && (
           <div className="space-y-3">
             <input
-              ref={fileRef}
+              ref={cameraFileRef}
               type="file"
               accept="image/*"
               capture="environment"
               className="hidden"
-              onChange={(e) => void handlePhotoPicked(e.target.files?.[0])}
+              onChange={(e) => {
+                void handlePhotoPicked(e.target.files?.[0]);
+                e.currentTarget.value = "";
+              }}
+            />
+            <input
+              ref={libraryFileRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => {
+                void handlePhotoPicked(e.target.files?.[0]);
+                e.currentTarget.value = "";
+              }}
+            />
+            <input
+              ref={cameraFileRef2}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              className="hidden"
+              onChange={(e) => {
+                void handlePhotoPicked(e.target.files?.[0], 2);
+                e.currentTarget.value = "";
+              }}
+            />
+            <input
+              ref={libraryFileRef2}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => {
+                void handlePhotoPicked(e.target.files?.[0], 2);
+                e.currentTarget.value = "";
+              }}
             />
             {previewUrl ? (
-              <div className="relative">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={previewUrl} alt="Captured meal" width={768} height={512} className="w-full h-56 object-cover rounded-2xl border border-[#242428]" />
-                <span className="absolute bottom-2 left-2 px-2 py-0.5 rounded-full bg-black/75 text-[10px] text-[#10B981] font-mono tabular-nums">
-                  {compressed ? `${Math.round(compressed.byteSize / 1024)} KB ${compressed.mimeType.split("/")[1].toUpperCase()}` : ""}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPreviewUrl(null);
-                    setCompressed(null);
-                  }}
-                  className="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/70 flex items-center justify-center text-white"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
+              <div className="space-y-2.5">
+                <div className={`grid gap-2 ${previewUrl2 ? "grid-cols-2" : "grid-cols-1"}`}>
+                  <div className="relative">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={previewUrl}
+                      alt="Meal photo 1"
+                      width={768}
+                      height={512}
+                      className="w-full h-44 object-cover rounded-xl border border-[var(--border)]"
+                    />
+                    <span className="absolute bottom-2 left-2 px-1.5 py-0.5 rounded bg-black/70 text-[10px] font-semibold text-white">
+                      Angle 1
+                    </span>
+                    <button
+                      type="button"
+                      aria-label="Remove photo 1"
+                      onClick={() => {
+                        setPreviewUrl(null);
+                        setCompressed(null);
+                        setPreviewUrl2(null);
+                        setCompressed2(null);
+                      }}
+                      className="absolute top-2 right-2 w-7 h-7 rounded-lg bg-black/70 flex items-center justify-center text-white"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  {previewUrl2 && (
+                    <div className="relative">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={previewUrl2}
+                        alt="Meal photo 2 (side angle)"
+                        width={768}
+                        height={512}
+                        className="w-full h-44 object-cover rounded-xl border border-[var(--border)]"
+                      />
+                      <span className="absolute bottom-2 left-2 px-1.5 py-0.5 rounded bg-black/70 text-[10px] font-semibold text-white">
+                        Angle 2
+                      </span>
+                      <button
+                        type="button"
+                        aria-label="Remove second photo"
+                        onClick={() => {
+                          setPreviewUrl2(null);
+                          setCompressed2(null);
+                        }}
+                        className="absolute top-2 right-2 w-7 h-7 rounded-lg bg-black/70 flex items-center justify-center text-white"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+                {!previewUrl2 && (
+                  <div className="p-2.5 rounded-xl ui-subtle flex items-center justify-between gap-2">
+                    <span className="text-[11px] text-[var(--ink-2)] leading-tight">
+                      Optional: add a side angle for better portion depth (1 credit)
+                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => cameraFileRef2.current?.click()}
+                        className="px-2.5 py-1.5 rounded-lg ui-card text-[10px] font-semibold flex items-center gap-1"
+                      >
+                        <Camera className="w-3 h-3" /> Camera
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => libraryFileRef2.current?.click()}
+                        className="px-2.5 py-1.5 rounded-lg ui-card text-[10px] font-semibold flex items-center gap-1"
+                      >
+                        <Upload className="w-3 h-3" /> Library
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             ) : (
-              <button
-                type="button"
-                onClick={() => fileRef.current?.click()}
-                className="w-full h-44 rounded-2xl border-2 border-dashed border-[#242428] bg-[#0A0A0A] flex flex-col items-center justify-center gap-2 hover:border-[#10B981]/60 transition"
-              >
-                <div className="w-12 h-12 rounded-2xl bg-[#10B981]/15 text-[#10B981] flex items-center justify-center">
-                  <Camera className="w-6 h-6" />
+              <div className="space-y-2.5">
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => cameraFileRef.current?.click()}
+                    className="h-36 rounded-2xl ui-card flex flex-col items-center justify-center gap-2 hover:bg-[var(--surface-2)] active:scale-[0.98] transition"
+                  >
+                    <span className="w-10 h-10 rounded-full ui-subtle flex items-center justify-center">
+                      <Camera className="w-5 h-5 text-[var(--ink)]" />
+                    </span>
+                    <span className="text-sm font-semibold text-[var(--ink)]">Take photo</span>
+                    <span className="text-[11px] text-[var(--ink-3)]">Open camera</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => libraryFileRef.current?.click()}
+                    className="h-36 rounded-2xl ui-card flex flex-col items-center justify-center gap-2 hover:bg-[var(--surface-2)] active:scale-[0.98] transition"
+                  >
+                    <span className="w-10 h-10 rounded-full ui-subtle flex items-center justify-center">
+                      <Upload className="w-5 h-5 text-[var(--ink)]" />
+                    </span>
+                    <span className="text-sm font-semibold text-[var(--ink)]">Photo library</span>
+                    <span className="text-[11px] text-[var(--ink-3)]">Choose saved pic</span>
+                  </button>
                 </div>
-                <div className="text-sm font-semibold">Tap to Snap or Upload Meal</div>
-                <div className="text-[11px] text-[#71717A]">Auto-resized to ≤768px WebP on device (~40–80 KB)</div>
-              </button>
+                <p className="text-[11px] text-[var(--ink-3)] text-center">
+                  Works with plates, nutrition labels, and food order screenshots.
+                </p>
+              </div>
             )}
 
             <input
               type="text"
               value={contextHint}
               onChange={(e) => setContextHint(e.target.value)}
-              placeholder='Optional 1-line hint: "home-cooked, less oil, only ate 2 pieces"'
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#0A0A0A] border border-[#242428] text-xs"
+              placeholder='Optional note (e.g. "home-cooked, less oil, half bowl")'
+              className="w-full px-3 py-2.5 rounded-lg ui-input text-xs"
             />
 
             <button
               type="button"
               disabled={!compressed || loading}
               onClick={handleAnalyzePhoto}
-              className="w-full py-3.5 rounded-2xl bg-[#10B981] text-[#0A0A0A] font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-40"
+              className="w-full py-3 rounded-xl btn-electric font-semibold text-sm flex items-center justify-center gap-2 disabled:opacity-40"
             >
-              {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-              {loading ? "Analyzing Meal…" : "Analyze Macros + Hidden Oils"}
+              {loading && <Loader2 className="w-4 h-4 animate-spin" />}
+              {loading ? "Checking photos…" : compressed2 ? "Estimate macros (2 angles)" : "Estimate macros"}
             </button>
           </div>
         )}
@@ -541,35 +724,35 @@ export function MealCaptureModal({
               value={freeText}
               onChange={(e) => setFreeText(e.target.value)}
               placeholder='e.g. "2 boiled eggs, 150g chicken breast, 2 rotis, 1 bowl dal"'
-              className="w-full px-3.5 py-3 rounded-2xl bg-[#0A0A0A] border border-[#242428] text-sm resize-none"
+              className="w-full px-3.5 py-3 rounded-xl ui-input text-sm resize-none"
             />
             <button
               type="button"
               disabled={loading || freeText.trim().length < 3}
               onClick={handleParseText}
-              className="w-full py-3.5 rounded-2xl bg-[#10B981] text-[#0A0A0A] font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-40"
+              className="w-full py-3 rounded-xl btn-electric font-semibold text-sm flex items-center justify-center gap-2 disabled:opacity-40"
             >
-              {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-              {loading ? "Parsing…" : "Parse to Itemized Macros"}
+              {loading && <Loader2 className="w-4 h-4 animate-spin" />}
+              {loading ? "Calculating…" : "Break down macros"}
             </button>
             <button
               type="button"
               onClick={() => {
                 onDraftReady({
-                  title: "Manual Meal",
+                  title: "Custom meal",
                   meal_slot: mealSlot,
                   source: "manual",
                   ai_confidence: "high",
                   logicalDate,
                   items: [
                     {
-                      name: "Custom Item",
+                      name: "Food item",
                       grams: 100,
                       unit_label: "1 serving",
-                      kcal: 200,
-                      protein_g: 20,
-                      carbs_g: 20,
-                      fat_g: 5,
+                      kcal: 0,
+                      protein_g: 0,
+                      carbs_g: 0,
+                      fat_g: 0,
                       fiber_g: 0,
                       confidence: "high",
                       is_hidden_calorie: false,
@@ -578,25 +761,28 @@ export function MealCaptureModal({
                 });
                 onClose();
               }}
-              className="w-full py-2.5 rounded-xl bg-[#0A0A0A] border border-[#242428] text-xs font-semibold text-[#A1A1AA]"
+              className="w-full py-2.5 rounded-xl ui-card text-xs font-medium text-[var(--ink-2)]"
             >
-              Or Enter Manually Offline
+              Enter numbers manually
             </button>
           </div>
         )}
 
-        {/* BARCODE + LABEL OCR FALLBACK */}
+        {/* BARCODE + LABEL FALLBACK */}
         {mode === "barcode" && (
           <div className="space-y-3">
-            <div id={scannerDivId} className={scannerActive ? "rounded-2xl overflow-hidden border border-[#242428]" : "hidden"} />
+            <div
+              id={scannerDivId}
+              className={scannerActive ? "rounded-xl overflow-hidden border border-[var(--border)]" : "hidden"}
+            />
             {!scannerActive && (
               <button
                 type="button"
                 onClick={startLiveBarcodeScanner}
-                className="w-full py-3.5 rounded-2xl bg-[#0A0A0A] border border-[#242428] text-sm font-semibold flex items-center justify-center gap-2 hover:border-[#10B981]/60"
+                className="w-full py-3 rounded-xl ui-card text-sm font-medium flex items-center justify-center gap-2"
               >
-                <ScanBarcode className="w-4 h-4 text-[#10B981]" />
-                Open Camera Barcode Scanner
+                <ScanBarcode className="w-4 h-4 text-[var(--ink)]" />
+                Open barcode camera
               </button>
             )}
 
@@ -606,100 +792,132 @@ export function MealCaptureModal({
                 inputMode="numeric"
                 value={barcodeInput}
                 onChange={(e) => setBarcodeInput(e.target.value)}
-                placeholder="Enter EAN / UPC digits"
-                className="flex-1 px-3 py-2.5 rounded-xl bg-[#0A0A0A] border border-[#242428] text-xs tabular-nums"
+                placeholder="Or enter barcode number"
+                className="flex-1 px-3 py-2.5 rounded-lg ui-input text-xs tabular-nums"
               />
               <button
                 type="button"
                 disabled={loading || !barcodeInput.trim()}
                 onClick={() => handleBarcodeLookup(barcodeInput)}
-                className="px-4 py-2.5 rounded-xl bg-[#10B981] text-[#0A0A0A] text-xs font-bold disabled:opacity-40"
+                className="px-4 py-2.5 rounded-lg btn-electric text-xs font-semibold disabled:opacity-40"
               >
-                {loading ? "…" : "Lookup"}
+                {loading ? "…" : "Find"}
               </button>
             </div>
 
             <input
-              ref={labelFileRef}
+              ref={labelCameraRef}
               type="file"
               accept="image/*"
               capture="environment"
               className="hidden"
-              onChange={(e) => void handleLabelOcrFile(e.target.files?.[0])}
+              onChange={(e) => {
+                void handleLabelOcrFile(e.target.files?.[0]);
+                e.currentTarget.value = "";
+              }}
             />
-            <button
-              type="button"
-              onClick={() => labelFileRef.current?.click()}
-              className={`w-full py-3 rounded-2xl border text-xs font-semibold flex items-center justify-center gap-2 ${
-                barcodeMiss
-                  ? "bg-[#F59E0B]/15 border-[#F59E0B] text-[#F59E0B]"
-                  : "bg-[#0A0A0A] border-[#242428] text-[#A1A1AA]"
-              }`}
-            >
-              {barcodeMiss ? <FileText className="w-4 h-4" /> : <Upload className="w-4 h-4" />}
-              Snap Nutrition Facts Label (OCR Fallback)
-            </button>
+            <input
+              ref={labelLibraryRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => {
+                void handleLabelOcrFile(e.target.files?.[0]);
+                e.currentTarget.value = "";
+              }}
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => labelCameraRef.current?.click()}
+                className={`py-2.5 px-3 rounded-xl border text-xs font-medium flex items-center justify-center gap-1.5 ${
+                  barcodeMiss
+                    ? "bg-[var(--amber-bg)] border-[var(--amber)]/40 text-[var(--amber)]"
+                    : "ui-subtle text-[var(--ink-2)]"
+                }`}
+              >
+                <Camera className="w-3.5 h-3.5" />
+                Scan label
+              </button>
+              <button
+                type="button"
+                onClick={() => labelLibraryRef.current?.click()}
+                className={`py-2.5 px-3 rounded-xl border text-xs font-medium flex items-center justify-center gap-1.5 ${
+                  barcodeMiss
+                    ? "bg-[var(--amber-bg)] border-[var(--amber)]/40 text-[var(--amber)]"
+                    : "ui-subtle text-[var(--ink-2)]"
+                }`}
+              >
+                {barcodeMiss ? <FileText className="w-3.5 h-3.5" /> : <Upload className="w-3.5 h-3.5" />}
+                Label from library
+              </button>
+            </div>
           </div>
         )}
 
-        {/* LOCAL + USDA SEARCH */}
+        {/* FOOD SEARCH */}
         {mode === "search" && (
           <div className="space-y-3">
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search local cache & USDA FoodData Central…"
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#0A0A0A] border border-[#242428] text-xs"
+              placeholder="Search foods (rice, oats, chicken, paneer…)"
+              className="w-full px-3.5 py-2.5 rounded-lg ui-input text-xs"
             />
-            <div className="max-h-60 overflow-y-auto space-y-1.5">
+            <div className="max-h-64 overflow-y-auto divide-y divide-[var(--border)] border border-[var(--border)] rounded-xl bg-[var(--surface)]">
               {searchResults.length === 0 ? (
-                <p className="text-xs text-[#71717A] py-4 text-center">
-                  No matches yet. Type a food name or scan a barcode to cache locally.
+                <p className="text-xs text-[var(--ink-3)] py-6 text-center px-4">
+                  No matches yet. Type a food name to search or scan a barcode.
                 </p>
               ) : (
-                searchResults.map((food) => (
-                  <button
-                    key={food.id}
-                    type="button"
-                    onClick={() => {
-                      const ratio = food.serving_size_g / 100;
-                      onDraftReady({
-                        title: food.name,
-                        meal_slot: mealSlot,
-                        source: "manual",
-                        ai_confidence: "high",
-                        logicalDate,
-                        items: [
-                          {
-                            name: food.name,
-                            grams: food.serving_size_g,
-                            unit_label: `${food.serving_size_g}g`,
-                            kcal: Math.round(food.kcal_per_100g * ratio),
-                            protein_g: Math.round(food.protein_per_100g * ratio * 10) / 10,
-                            carbs_g: Math.round(food.carbs_per_100g * ratio * 10) / 10,
-                            fat_g: Math.round(food.fat_per_100g * ratio * 10) / 10,
-                            fiber_g: Math.round(food.fiber_per_100g * ratio * 10) / 10,
-                            confidence: "high",
-                            is_hidden_calorie: false,
-                          },
-                        ],
-                      });
-                      onClose();
-                    }}
-                    className="w-full p-3 rounded-xl bg-[#0A0A0A] border border-[#242428] text-left flex items-center justify-between hover:border-[#10B981]/50"
-                  >
-                    <div className="min-w-0 pr-2">
-                      <div className="text-xs font-semibold truncate">{food.name}</div>
-                      <div className="text-[10px] text-[#71717A]">
-                        {food.source} · per 100g: {food.kcal_per_100g} kcal · {food.protein_per_100g}g P
+                searchResults.map((food) => {
+                  const ratio = food.serving_size_g / 100;
+                  const formatted = formatSearchFoodLabel(food);
+                  return (
+                    <button
+                      key={food.id}
+                      type="button"
+                      onClick={() => {
+                        onDraftReady({
+                          title: formatted.displayName,
+                          meal_slot: mealSlot,
+                          source: food.source === "open_food_facts" ? "barcode" : "manual",
+                          ai_confidence: "high",
+                          logicalDate,
+                          items: [
+                            {
+                              name: formatted.displayName,
+                              grams: food.serving_size_g,
+                              unit_label: `${food.serving_size_g}g`,
+                              kcal: Math.round(food.kcal_per_100g * ratio),
+                              protein_g: Math.round(food.protein_per_100g * ratio * 10) / 10,
+                              carbs_g: Math.round(food.carbs_per_100g * ratio * 10) / 10,
+                              fat_g: Math.round(food.fat_per_100g * ratio * 10) / 10,
+                              fiber_g: Math.round(food.fiber_per_100g * ratio * 10) / 10,
+                              confidence: "high",
+                              prep_state: formatted.prepHint === "raw/dry" ? "raw" : "cooked",
+                              is_hidden_calorie: false,
+                            },
+                          ],
+                        });
+                        onClose();
+                      }}
+                      className="w-full p-3 text-left flex items-center justify-between gap-2 hover:bg-[var(--surface-2)] transition"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-medium text-[var(--ink)] truncate">
+                          {formatted.displayName}
+                        </div>
+                        <div className="text-[11px] text-[var(--ink-3)] tabular-nums">
+                          {Math.round(food.kcal_per_100g)} kcal · {food.protein_per_100g}g P per 100g
+                          {food.brand ? ` · ${food.brand}` : ""}
+                        </div>
                       </div>
-                    </div>
-                    <span className="text-[10px] px-2 py-0.5 rounded bg-[#10B981]/15 text-[#10B981] font-semibold shrink-0">
-                      Add
-                    </span>
-                  </button>
-                ))
+                      <span className="text-xs font-medium text-[var(--ink-2)] shrink-0">Add</span>
+                    </button>
+                  );
+                })
               )}
             </div>
           </div>
@@ -714,20 +932,20 @@ export function MealCaptureModal({
                 await onCopyYesterday(logicalDate);
                 onClose();
               }}
-              className="w-full py-3 rounded-2xl bg-[#0A0A0A] border border-[#242428] text-xs font-semibold flex items-center justify-center gap-2 hover:border-[#10B981]/50"
+              className="w-full py-3 rounded-xl ui-card text-xs font-medium flex items-center justify-center gap-2"
             >
-              <Copy className="w-4 h-4 text-[#10B981]" />
-              Copy Previous Day&apos;s Meals ({yesterday})
+              <Copy className="w-4 h-4 text-[var(--ink-2)]" />
+              Copy yesterday&apos;s meals ({yesterday})
             </button>
-            <div className="text-[11px] font-semibold text-[#A1A1AA] uppercase tracking-wider">
-              Saved Staple Meals
+            <div className="text-[11px] font-semibold text-[var(--ink-3)] uppercase tracking-wider pt-1">
+              Saved staples
             </div>
             {savedStaples.length === 0 ? (
-              <p className="text-xs text-[#71717A]">
-                Save any reviewed meal as a staple for 1-tap deep-copy re-logging.
+              <p className="text-xs text-[var(--ink-3)] py-2">
+                Save a meal as a staple when logging to add it again in one tap.
               </p>
             ) : (
-              <div className="space-y-2 max-h-56 overflow-y-auto">
+              <div className="divide-y divide-[var(--border)] border border-[var(--border)] rounded-xl bg-[var(--surface)] max-h-56 overflow-y-auto">
                 {savedStaples.map((st) => (
                   <button
                     key={st.id}
@@ -736,17 +954,15 @@ export function MealCaptureModal({
                       await onRelogStaple(st, logicalDate);
                       onClose();
                     }}
-                    className="w-full p-3 rounded-xl bg-[#0A0A0A] border border-[#242428] flex items-center justify-between text-left hover:border-[#10B981]/50"
+                    className="w-full p-3 flex items-center justify-between text-left hover:bg-[var(--surface-2)]"
                   >
-                    <div>
-                      <div className="text-xs font-semibold">{st.title}</div>
-                      <div className="text-[10px] text-[#71717A] tabular-nums">
-                        {Math.round(st.total_kcal)} kcal · {Math.round(st.protein_g)}g P · {Math.round(st.carbs_g)}g C · {Math.round(st.fat_g)}g F
+                    <div className="min-w-0 pr-2">
+                      <div className="text-xs font-medium text-[var(--ink)] truncate">{st.title}</div>
+                      <div className="text-[11px] text-[var(--ink-3)] tabular-nums">
+                        {Math.round(st.total_kcal)} kcal · {Math.round(st.protein_g)}g P
                       </div>
                     </div>
-                    <span className="text-[10px] px-2 py-1 rounded-lg bg-[#10B981] text-[#0A0A0A] font-bold">
-                      + Log
-                    </span>
+                    <span className="text-xs font-semibold text-[var(--ink)] shrink-0">+ Log</span>
                   </button>
                 ))}
               </div>

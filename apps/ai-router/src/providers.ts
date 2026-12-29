@@ -8,9 +8,9 @@ export interface ProviderSpec {
   id: ProviderId;
   baseUrl: string;
   keys: string[];
-  models: string[]; // Ordered highest-quality -> fastest/fallback per key
+  models: string[];
   resetTz: ResetTz;
-  dailyScope: "model" | "key"; // Whether daily quota hits one model or the whole key
+  dailyScope: "model" | "key";
   adapter: ProviderAdapter;
   extraHeaders?: Record<string, string>;
 }
@@ -21,9 +21,20 @@ export interface RouterTaskPayload {
   userText: string;
   imageBase64?: string;
   imageMimeType?: string;
+  secondaryImageBase64?: string;
+  secondaryImageMimeType?: string;
   maxTokens: number;
   temperature?: number;
   jsonMode?: boolean;
+}
+
+function base64ToByteArray(b64: string): number[] {
+  const bin = atob(b64);
+  const out = new Array<number>(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    out[i] = bin.charCodeAt(i);
+  }
+  return out;
 }
 
 export function buildVisionProviders(env: Env): ProviderSpec[] {
@@ -32,10 +43,19 @@ export function buildVisionProviders(env: Env): ProviderSpec[] {
       id: "google",
       baseUrl: "https://generativelanguage.googleapis.com/v1beta",
       keys: parseKeyPool(env.GEMINI_KEYS),
-      models: ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"],
+      models: ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.8-flash"],
       resetTz: "PT",
       dailyScope: "model",
       adapter: "gemini",
+    },
+    {
+      id: "groq",
+      baseUrl: "https://api.groq.com/openai/v1",
+      keys: parseKeyPool(env.GROQ_KEYS),
+      models: ["qwen/qwen3.8-27b"],
+      resetTz: "UTC",
+      dailyScope: "model",
+      adapter: "openai",
     },
     {
       id: "nvidia",
@@ -50,30 +70,23 @@ export function buildVisionProviders(env: Env): ProviderSpec[] {
       id: "openrouter",
       baseUrl: "https://openrouter.ai/api/v1",
       keys: parseKeyPool(env.OPENROUTER_KEYS),
-      models: [
-        "nvidia/nemotron-3.5-super-vl:free",
-        "google/gemma-4-31b-it:free",
-        "google/gemma-4-26b-a4b-it:free",
-      ],
+      models: ["nvidia/nemotron-3.5-super-vl:free", "openrouter/free"],
       resetTz: "UTC",
       dailyScope: "key",
       adapter: "openai",
       extraHeaders: {
         "HTTP-Referer": "https://lockin-pwa.pages.dev",
-        "X-Title": "LOCKIN PWA",
+        "X-Title": "LOCKIN",
       },
     },
     {
-      id: "groq",
-      baseUrl: "https://api.groq.com/openai/v1",
-      keys: parseKeyPool(env.GROQ_KEYS),
-      models: [
-        "llama-4-maverick-17b-128e-instruct",
-        "llama-4-scout-17b-16e-instruct",
-      ],
+      id: "cf_ai",
+      baseUrl: "",
+      keys: env.AI ? ["__cf_binding__"] : [],
+      models: ["@cf/meta/llama-3.2-11b-vision-instruct"],
       resetTz: "UTC",
-      dailyScope: "model",
-      adapter: "openai",
+      dailyScope: "key",
+      adapter: "cf_binding",
     },
   ];
 }
@@ -81,10 +94,32 @@ export function buildVisionProviders(env: Env): ProviderSpec[] {
 export function buildTextCoachProviders(env: Env): ProviderSpec[] {
   return [
     {
+      id: "google",
+      baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+      keys: parseKeyPool(env.GEMINI_KEYS),
+      models: ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.8-flash"],
+      resetTz: "PT",
+      dailyScope: "model",
+      adapter: "gemini",
+    },
+    {
       id: "groq",
       baseUrl: "https://api.groq.com/openai/v1",
       keys: parseKeyPool(env.GROQ_KEYS),
-      models: ["gpt-oss-20b", "qwen3.8-27b"],
+      models: [
+        "qwen/qwen3.8-27b",
+        "openai/gpt-oss-120b",
+        "openai/gpt-oss-20b",
+      ],
+      resetTz: "UTC",
+      dailyScope: "model",
+      adapter: "openai",
+    },
+    {
+      id: "nvidia",
+      baseUrl: "https://integrate.api.nvidia.com/v1",
+      keys: parseKeyPool(env.NVIDIA_KEYS),
+      models: ["nvidia/nemotron-3.5-lightning-30b-a3b", "qwen/qwen4-35b-a3b"],
       resetTz: "UTC",
       dailyScope: "model",
       adapter: "openai",
@@ -99,33 +134,6 @@ export function buildTextCoachProviders(env: Env): ProviderSpec[] {
       adapter: "openai",
     },
     {
-      id: "nvidia",
-      baseUrl: "https://integrate.api.nvidia.com/v1",
-      keys: parseKeyPool(env.NVIDIA_KEYS),
-      models: ["nemotron-3.5-lightning-30b-a3b", "deepseek-v4.1-flash"],
-      resetTz: "UTC",
-      dailyScope: "model",
-      adapter: "openai",
-    },
-    {
-      id: "google",
-      baseUrl: "https://generativelanguage.googleapis.com/v1beta",
-      keys: parseKeyPool(env.GEMINI_KEYS),
-      models: ["gemini-3.5-flash-lite"],
-      resetTz: "PT",
-      dailyScope: "model",
-      adapter: "gemini",
-    },
-    {
-      id: "cf_ai",
-      baseUrl: "",
-      keys: env.AI ? ["__cf_binding__"] : [],
-      models: ["qwen3.8-27b"],
-      resetTz: "UTC",
-      dailyScope: "key",
-      adapter: "cf_binding",
-    },
-    {
       id: "openrouter",
       baseUrl: "https://openrouter.ai/api/v1",
       keys: parseKeyPool(env.OPENROUTER_KEYS),
@@ -135,8 +143,17 @@ export function buildTextCoachProviders(env: Env): ProviderSpec[] {
       adapter: "openai",
       extraHeaders: {
         "HTTP-Referer": "https://lockin-pwa.pages.dev",
-        "X-Title": "LOCKIN PWA",
+        "X-Title": "LOCKIN",
       },
+    },
+    {
+      id: "cf_ai",
+      baseUrl: "",
+      keys: env.AI ? ["__cf_binding__"] : [],
+      models: ["@cf/meta/llama-3.1-8b-instruct"],
+      resetTz: "UTC",
+      dailyScope: "key",
+      adapter: "cf_binding",
     },
   ];
 }
@@ -151,21 +168,25 @@ export async function dispatchProviderCall(
 ): Promise<Response> {
   if (provider.adapter === "cf_binding") {
     try {
-      const cfModel =
-        model === "qwen3.8-27b" ? "@cf/qwen/qwen3.8-27b" : model;
-      const messages = [
-        { role: "system", content: payload.systemPrompt },
-        { role: "user", content: payload.userText },
-      ];
-      // Cast model string safely for Cloudflare Workers AI binding
-      const result = await (env.AI.run as (m: string, input: unknown) => Promise<unknown>)(
-        cfModel,
-        {
-          messages,
-          max_tokens: payload.maxTokens,
-          temperature: payload.temperature ?? 0.2,
-        }
-      );
+      const messages =
+        payload.kind === "vision" && payload.imageBase64
+          ? [
+            { role: "system", content: payload.systemPrompt },
+            {
+              role: "user",
+              content: payload.userText,
+              image: base64ToByteArray(payload.imageBase64),
+            },
+          ]
+          : [
+            { role: "system", content: payload.systemPrompt },
+            { role: "user", content: payload.userText },
+          ];
+      const result = await (env.AI.run as (m: string, input: unknown) => Promise<unknown>)(model, {
+        messages,
+        max_tokens: payload.maxTokens,
+        temperature: payload.temperature ?? 0.2,
+      });
       return new Response(JSON.stringify(result), {
         status: 200,
         headers: { "Content-Type": "application/json" },
@@ -182,15 +203,27 @@ export async function dispatchProviderCall(
 
   try {
     if (provider.adapter === "gemini") {
-      const url = `${provider.baseUrl}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      // Use x-goog-api-key header (required/preferred for AQ.* auth keys and avoids keys in URLs)
+      const url = `${provider.baseUrl}/models/${encodeURIComponent(model)}:generateContent`;
       const parts: Array<Record<string, unknown>> = [{ text: payload.userText }];
       if (payload.kind === "vision" && payload.imageBase64) {
-        parts.unshift({
-          inline_data: {
-            mime_type: payload.imageMimeType || "image/webp",
-            data: payload.imageBase64,
+        const imgParts: Array<Record<string, unknown>> = [
+          {
+            inline_data: {
+              mime_type: payload.imageMimeType || "image/webp",
+              data: payload.imageBase64,
+            },
           },
-        });
+        ];
+        if (payload.secondaryImageBase64) {
+          imgParts.push({
+            inline_data: {
+              mime_type: payload.secondaryImageMimeType || payload.imageMimeType || "image/webp",
+              data: payload.secondaryImageBase64,
+            },
+          });
+        }
+        parts.unshift(...imgParts);
       }
 
       const body = {
@@ -205,24 +238,36 @@ export async function dispatchProviderCall(
 
       return await fetch(url, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": apiKey,
+        },
         body: JSON.stringify(body),
         signal: controller.signal,
       });
     }
 
-    // OpenAI-compatible adapter (Groq, NVIDIA NIM, Vaaya, OpenRouter)
     const userContent: string | Array<Record<string, unknown>> =
       payload.kind === "vision" && payload.imageBase64
         ? [
-            { type: "text", text: payload.userText },
-            {
-              type: "image_url",
-              image_url: {
-                url: `data:${payload.imageMimeType || "image/webp"};base64,${payload.imageBase64}`,
-              },
+          { type: "text", text: payload.userText },
+          {
+            type: "image_url",
+            image_url: {
+              url: `data:${payload.imageMimeType || "image/webp"};base64,${payload.imageBase64}`,
             },
-          ]
+          },
+          ...(payload.secondaryImageBase64
+            ? [
+              {
+                type: "image_url",
+                image_url: {
+                  url: `data:${payload.secondaryImageMimeType || payload.imageMimeType || "image/webp"};base64,${payload.secondaryImageBase64}`,
+                },
+              },
+            ]
+            : []),
+        ]
         : payload.userText;
 
     const body: Record<string, unknown> = {
@@ -235,7 +280,12 @@ export async function dispatchProviderCall(
       temperature: payload.temperature ?? 0.2,
     };
 
-    if (payload.jsonMode !== false && provider.id !== "openrouter") {
+    if (
+      payload.jsonMode !== false &&
+      provider.id !== "openrouter" &&
+      provider.id !== "nvidia" &&
+      !model.startsWith("openai/gpt-oss")
+    ) {
       body.response_format = { type: "json_object" };
     }
 
@@ -261,9 +311,9 @@ export async function extractModelText(
   const json = (await res.json()) as Record<string, unknown>;
 
   if (adapter === "gemini") {
-    const candidates = json.candidates as Array<{
-      content?: { parts?: Array<{ text?: string }> };
-    }> | undefined;
+    const candidates = json.candidates as
+      | Array<{ content?: { parts?: Array<{ text?: string }> } }>
+      | undefined;
     const text = candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
     if (!text.trim()) throw new Error("EMPTY_GEMINI_CANDIDATE");
     return text;
@@ -277,10 +327,9 @@ export async function extractModelText(
     throw new Error("EMPTY_CF_AI_RESPONSE");
   }
 
-  // OpenAI-compatible
-  const choices = json.choices as Array<{
-    message?: { content?: string | Array<{ text?: string }> };
-  }> | undefined;
+  const choices = json.choices as
+    | Array<{ message?: { content?: string | Array<{ text?: string }> } }>
+    | undefined;
   const content = choices?.[0]?.message?.content;
   if (typeof content === "string") return content;
   if (Array.isArray(content)) {
