@@ -1,5 +1,12 @@
 @import "tailwindcss";
 
+.google-gsi-wrap,
+.google-gsi-wrap iframe {
+  color-scheme: light !important;
+  background: transparent !important;
+  border: 0 !important;
+}
+
 :root,
 html[data-theme="dark"] {
   color-scheme: dark;

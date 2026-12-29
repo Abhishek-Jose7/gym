@@ -254,15 +254,20 @@ export interface MealItem {
   deleted_at: string | null;
 }
 
-export type ActivityKind = "walk" | "trek" | "run" | "cycle" | "sport" | "swim" | "yoga";
+export type ActivityKind = "steps" | "walk" | "trek" | "run" | "cycle" | "sport" | "swim" | "yoga";
 
 export interface ActivityEntry {
   id: string;
   kind: ActivityKind;
   label: string;
   minutes: number;
+  steps?: number;
   distance_km?: number;
+  elevation_m?: number;
+  pace_text?: string;
+  avg_hr?: number;
   est_kcal?: number;
+  source?: string; // e.g. "Strava", "manual"
 }
 
 export interface BodyMetric {

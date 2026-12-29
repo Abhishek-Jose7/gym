@@ -18,18 +18,23 @@ database_id = "5d0cc107-dd27-445f-8d80-b7379ab5540d"
 [ai]
 binding = "AI"
 
+[triggers]
+crons = ["*/15 * * * *"]
+
 [vars]
 # Comma-separated explicit origin allowlist (replace with your deployed PWA domain)
 ALLOWED_ORIGINS = "http://localhost:3000,https://lockin-pwa.pages.dev"
 # Optional: "true" ONLY for local dev smoke testing without signing in
 ALLOW_DEV_BYPASS_AUTH = "false"
 # Per-user daily AI caps (vision isolated from text!)
-MAX_MEAL_SCANS_PER_DAY = "8"
+MAX_MEAL_SCANS_PER_DAY = "6"
 MAX_MEAL_TEXT_PER_DAY = "25"
 MAX_COACH_CALLS_PER_DAY = "20"
 MAX_VISUALS_PER_DAY = "3"
 # JWT audience claim
 JWT_AUDIENCE = "lockin-app"
+# Public Google OAuth 2.0 Web Client ID (ID-token verification via JWKS — no client secret needed)
+GOOGLE_CLIENT_ID = "921373106299-st7qe337mvc5c3v7tl5pad5j0u49b31r.apps.googleusercontent.com"
 # Secrets set via `wrangler secret put`:
 #   JWT_SECRET          (random 32+ byte secret for HS256 session tokens)
 #   GEMINI_KEYS=["key_a","key_b"]

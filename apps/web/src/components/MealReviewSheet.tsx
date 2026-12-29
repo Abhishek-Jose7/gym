@@ -506,22 +506,35 @@ export function MealReviewSheet({ draft, onCancel, onSave }: MealReviewSheetProp
             ))}
           </div>
 
-          {/* Totals grid (exact sum of independent item weights!) */}
-          <div className="grid grid-cols-4 gap-2 text-center tabular-nums pt-3 border-t border-[var(--border)]">
+          {/* Estimated totals grid */}
+          {!isNutritionLabel && (
+            <div className="pt-3 border-t border-[var(--border)] text-[10px] font-medium uppercase tracking-wider text-[var(--ink-3)] text-center">
+              Estimated totals
+            </div>
+          )}
+          <div className={`grid grid-cols-4 gap-2 text-center tabular-nums ${isNutritionLabel ? "pt-3 border-t border-[var(--border)]" : ""}`}>
             <div>
-              <div className="text-xl font-bold text-[var(--ink)]">{totals.kcal}</div>
+              <div className="text-xl font-bold text-[var(--ink)]">
+                {!isNutritionLabel ? `~${totals.kcal}` : totals.kcal}
+              </div>
               <div className="text-[11px] text-[var(--ink-3)]">kcal</div>
             </div>
             <div>
-              <div className="text-xl font-bold text-[var(--accent)]">{totals.p}g</div>
+              <div className="text-xl font-bold text-[var(--accent)]">
+                {!isNutritionLabel ? `~${totals.p}g` : `${totals.p}g`}
+              </div>
               <div className="text-[11px] text-[var(--ink-3)]">Protein</div>
             </div>
             <div>
-              <div className="text-xl font-bold text-[var(--blue)]">{totals.c}g</div>
+              <div className="text-xl font-bold text-[var(--blue)]">
+                {!isNutritionLabel ? `~${totals.c}g` : `${totals.c}g`}
+              </div>
               <div className="text-[11px] text-[var(--ink-3)]">Carbs</div>
             </div>
             <div>
-              <div className="text-xl font-bold text-[var(--amber)]">{totals.f}g</div>
+              <div className="text-xl font-bold text-[var(--amber)]">
+                {!isNutritionLabel ? `~${totals.f}g` : `${totals.f}g`}
+              </div>
               <div className="text-[11px] text-[var(--ink-3)]">Fat</div>
             </div>
           </div>
@@ -529,11 +542,11 @@ export function MealReviewSheet({ draft, onCancel, onSave }: MealReviewSheetProp
           {/* Transparent Roll-up Summary */}
           <div className="grid grid-cols-2 gap-x-3 gap-y-1 pt-3 border-t border-[var(--border)] text-[11px] text-[var(--ink-3)] tabular-nums">
             <div className="truncate">
-              <span className="text-[var(--ink-2)] font-medium">Weight:</span>{" "}
+              <span className="text-[var(--ink-2)] font-medium">Est. weight:</span>{" "}
               {totals.weightG}g{!isNutritionLabel ? ` (${totals.minG}–${totals.maxG}g)` : ""}
             </div>
             <div className="truncate">
-              <span className="text-[var(--ink-2)] font-medium">Oil:</span> {totals.totalOilG}g
+              <span className="text-[var(--ink-2)] font-medium">Est. oil:</span> {totals.totalOilG}g
               {totals.totalOilG > 0 ? " (in macros)" : ""}
               {totals.totalNaturalFatG > 0 ? ` · Nat ${totals.totalNaturalFatG}g` : ""}
             </div>
@@ -1302,7 +1315,7 @@ export function MealReviewSheet({ draft, onCancel, onSave }: MealReviewSheetProp
         >
           {saving
             ? "Saving…"
-            : `${draft.editingMealId ? "Update" : "Save"} (${totals.kcal} kcal · ${totals.p}g P)`}
+            : `${draft.editingMealId ? "Update" : "Save"} (${!isNutritionLabel ? "~" : ""}${totals.kcal} kcal · ${!isNutritionLabel ? "~" : ""}${totals.p}g P)`}
         </button>
       </div>
     </div>

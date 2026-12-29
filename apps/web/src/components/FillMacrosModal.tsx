@@ -252,12 +252,12 @@ export function FillMacrosModal({
 
         <div className="grid grid-cols-4 gap-2 py-3 border-y border-[var(--border)] text-center tabular-nums mb-4">
           <div>
-            <div className="text-sm font-semibold">{Math.max(0, Math.round(remainingKcal))}</div>
-            <div className="text-[10px] text-[var(--ink-3)]">kcal left</div>
+            <div className="text-sm font-semibold">~{Math.max(0, Math.round(remainingKcal))}</div>
+            <div className="text-[10px] text-[var(--ink-3)]">est. kcal left</div>
           </div>
           <div>
-            <div className="text-sm font-semibold text-[var(--accent)]">{Math.max(0, Math.round(remainingProtein))}g</div>
-            <div className="text-[10px] text-[var(--ink-3)]">P left</div>
+            <div className="text-sm font-semibold text-[var(--accent)]">~{Math.max(0, Math.round(remainingProtein))}g</div>
+            <div className="text-[10px] text-[var(--ink-3)]">est. P left</div>
           </div>
           <div>
             <div className="text-sm font-semibold">{Math.max(0, Math.round(remainingCarbs))}g</div>

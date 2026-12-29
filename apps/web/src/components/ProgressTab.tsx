@@ -20,7 +20,7 @@ import {
   saveEncryptedProgressPhoto,
 } from "@/lib/crypto-vault";
 import { db } from "@/lib/db";
-import { toLogicalDate } from "@/lib/date";
+import { addDays, parseLogicalDate, toLogicalDate } from "@/lib/date";
 import { dataUrlToBlob } from "@/lib/fetch-utils";
 import { computeConsistencySummary } from "@/lib/habits";
 import { compressImageForAi } from "@/lib/image";
@@ -67,6 +67,8 @@ export function ProgressTab({
   onStatusMessage,
 }: ProgressTabProps) {
   const [segment, setSegment] = useState<"strength" | "body" | "consistency">("strength");
+  const [heatmapRange, setHeatmapRange] = useState<"16w" | "year">("16w");
+  const heatmapScrollRef = useRef<HTMLDivElement>(null);
   const [weighInput, setWeighInput] = useState("");
   const vaultFileRef = useRef<HTMLInputElement>(null);
 
@@ -202,6 +204,60 @@ export function ProgressTab({
       }),
     [sessions, mealLogs, profile.protein_g, profile.weekly_goal_workouts, profile.pause_mode]
   );
+
+  useEffect(() => {
+    if (segment === "consistency" && heatmapRange === "year" && heatmapScrollRef.current) {
+      heatmapScrollRef.current.scrollLeft = heatmapScrollRef.current.scrollWidth;
+    }
+  }, [segment, heatmapRange]);
+
+  const heatmapWeeks = useMemo(() => {
+    const byDate = new Map(consistency.heatmap.map((d) => [d.date, d]));
+    const todayStr = toLogicalDate();
+    const todayD = parseLogicalDate(todayStr);
+    const dow = todayD.getDay(); // 0=Sun..6=Sat
+    const mondayOffset = dow === 0 ? -6 : 1 - dow;
+    const thisMonday = addDays(todayStr, mondayOffset);
+    const weekCount = heatmapRange === "16w" ? 16 : 52;
+    const firstMonday = addDays(thisMonday, -(weekCount - 1) * 7);
+
+    const weeks: Array<{
+      monthLabel: string;
+      days: Array<{
+        date: string;
+        level: 0 | 1 | 2 | 3;
+        workoutDone: boolean;
+        proteinHit: boolean;
+        isFuture: boolean;
+        isToday: boolean;
+      }>;
+    }> = [];
+    let prevMonth = -1;
+    for (let w = 0; w < weekCount; w++) {
+      const weekStart = addDays(firstMonday, w * 7);
+      const days = [];
+      let monthLabel = "";
+      for (let d = 0; d < 7; d++) {
+        const iso = addDays(weekStart, d);
+        const dt = parseLogicalDate(iso);
+        if (d === 0 && dt.getMonth() !== prevMonth) {
+          monthLabel = dt.toLocaleDateString("en-US", { month: "short" });
+          prevMonth = dt.getMonth();
+        }
+        const hit = byDate.get(iso);
+        days.push({
+          date: iso,
+          level: hit?.level ?? 0,
+          workoutDone: Boolean(hit?.workoutDone),
+          proteinHit: Boolean(hit?.proteinHit),
+          isFuture: iso > todayStr,
+          isToday: iso === todayStr,
+        });
+      }
+      weeks.push({ monthLabel, days });
+    }
+    return weeks;
+  }, [consistency.heatmap, heatmapRange]);
 
   const toggleWeighInOutlier = async (m: BodyMetric) => {
     await db.body_metrics.update(m.id, {
@@ -761,7 +817,7 @@ export function ProgressTab({
               <div>
                 <h2 className="text-sm font-bold">Weekly Calorie Check-in</h2>
                 <p className="text-[11px] text-[var(--ink-3)]">
-                  Adjusts your daily calories once enough real data is logged
+                  Estimated daily calorie nudge once enough real data is logged
                 </p>
               </div>
               <span
@@ -827,35 +883,95 @@ export function ProgressTab({
             </div>
           </div>
 
-          {/* GitHub-style Annual Consistency Heatmap */}
-          <div className="p-4 rounded-2xl glass-card-surface border border-[var(--border)]">
-            <div className="flex items-center justify-between mb-2">
-              <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--ink-2)]">Annual Consistency</h2>
-              <div className="flex items-center gap-1 text-[9px] text-[var(--ink-3)]">
-                <span className="w-2 h-2 rounded-sm bg-[var(--border)]" />
-                <span className="w-2 h-2 rounded-sm bg-[var(--accent-bg)]" />
-                <span className="w-2 h-2 rounded-sm bg-[var(--accent)]" />
-                <span className="w-2 h-2 rounded-sm bg-[var(--accent)]" />
+          {/* GitHub-style Monday-aligned Horizontal Consistency Heatmap */}
+          <div className="p-4 rounded-2xl ui-card space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--ink-2)]">
+                  Consistency
+                </h2>
+                <p className="text-[10px] text-[var(--ink-3)] mt-0.5">
+                  Weeks run left → right · today highlighted
+                </p>
               </div>
-            </div>
-            <div className="overflow-x-auto pb-1">
-              <div className="grid grid-flow-col grid-rows-7 gap-[3px] w-max">
-                {consistency.heatmap.map((d) => (
-                  <div
-                    key={d.date}
-                    title={`${d.date}: ${d.workoutDone ? "Workout" : ""}${d.workoutDone && d.proteinHit ? " + " : ""}${d.proteinHit ? "Protein" : ""}${!d.workoutDone && !d.proteinHit ? "Rest" : ""}`}
-                    className={`w-2.5 h-2.5 rounded-[2px] ${
-                      d.level === 3
-                        ? "bg-[var(--accent)]"
-                        : d.level === 2
-                          ? "bg-[var(--accent)]"
-                          : d.level === 1
-                            ? "bg-[var(--accent-bg)]"
-                            : "bg-[var(--surface-2)]"
+              <div className="flex gap-1 p-0.5 rounded-full ui-subtle text-[10px] font-semibold">
+                {(
+                  [
+                    ["16w", "16w"],
+                    ["year", "1 yr"],
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setHeatmapRange(id)}
+                    className={`px-2.5 py-0.5 rounded-full transition ${
+                      heatmapRange === id
+                        ? "bg-[var(--surface)] text-[var(--ink)] border border-[var(--border)]"
+                        : "text-[var(--ink-3)]"
                     }`}
-                  />
+                  >
+                    {label}
+                  </button>
                 ))}
               </div>
+            </div>
+
+            <div className="flex gap-1.5 items-start">
+              {/* Weekday labels (Mon=0, Wed=2, Fri=4) */}
+              <div className="shrink-0 pt-[18px] flex flex-col justify-between text-[8px] text-[var(--ink-3)] leading-none" style={{ height: heatmapRange === "16w" ? "118px" : "104px" }}>
+                <span>Mon</span>
+                <span>Wed</span>
+                <span>Fri</span>
+                <span>Sun</span>
+              </div>
+
+              <div ref={heatmapScrollRef} className="flex-1 overflow-x-auto pb-1">
+                <div className={`grid gap-[3px] ${heatmapRange === "16w" ? "grid-flow-col auto-cols-fr min-w-0" : "flex w-max"}`}>
+                  {heatmapWeeks.map((week, wi) => (
+                    <div key={wi} className="flex flex-col gap-[3px] shrink-0">
+                      <span className="h-[14px] text-[8px] font-medium text-[var(--ink-3)] leading-none whitespace-nowrap">
+                        {week.monthLabel}
+                      </span>
+                      {week.days.map((d) => {
+                        const cellBg = d.isFuture
+                          ? "bg-transparent border border-[var(--border)]/30"
+                          : d.level === 3
+                            ? "bg-[var(--accent)]"
+                            : d.level === 2
+                              ? "bg-[var(--accent)]/65"
+                              : d.level === 1
+                                ? "bg-[var(--accent)]/30"
+                                : "bg-[var(--surface-2)]";
+                        return (
+                          <div
+                            key={d.date}
+                            title={`${d.date}: ${d.workoutDone ? "Workout" : ""}${d.workoutDone && d.proteinHit ? " + " : ""}${d.proteinHit ? "Protein" : ""}${!d.workoutDone && !d.proteinHit ? (d.isFuture ? "Upcoming" : "Rest") : ""}`}
+                            className={`${heatmapRange === "16w" ? "w-full aspect-square max-w-[14px]" : "w-[10px] h-[10px]"} rounded-[2px] ${cellBg} ${
+                              d.isToday ? "ring-1 ring-[var(--ink)]" : ""
+                            }`}
+                          />
+                        );
+                      })}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 text-[9px] text-[var(--ink-3)] pt-0.5">
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2 h-2 rounded-[2px] bg-[var(--surface-2)]" /> Rest
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2 h-2 rounded-[2px] bg-[var(--accent)]/30" /> Protein
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2 h-2 rounded-[2px] bg-[var(--accent)]/65" /> Workout
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2 h-2 rounded-[2px] bg-[var(--accent)]" /> Both
+              </span>
             </div>
           </div>
 

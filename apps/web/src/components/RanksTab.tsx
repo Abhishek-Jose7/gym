@@ -69,6 +69,7 @@ export function RanksTab({
   const [selected, setSelected] = useState<MuscleGroup>("mid_chest");
   const [sortOrder, setSortOrder] = useState<"weakest" | "strongest">("weakest");
   const [showMethod, setShowMethod] = useState(false);
+  const [showReevalPlan, setShowReevalPlan] = useState(false);
 
   // Edit / Manage Strength Lifts Modal (real edits to saved lifts & baselines!)
   const [editorOpen, setEditorOpen] = useState(false);
@@ -370,28 +371,40 @@ export function RanksTab({
       </section>
 
       {/* Monthly Strength Check-In Card (ALL 19 anatomy muscle groups across 3 quick days) */}
-      {reevalStatus && (
-        <section className="p-4 rounded-xl ui-card space-y-3">
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <div className="text-xs font-bold flex items-center gap-1.5">
-                <Award className={`w-3.5 h-3.5 ${reevalStatus.due ? "text-[var(--accent)]" : "text-[var(--ink-3)]"}`} />
-                Monthly Strength Check-In
+      {reevalStatus && (() => {
+        const remaining = Math.max(0, reevalStatus.targetSessions - reevalStatus.sessionsLast30Days);
+        const estWeeks = Math.max(1, Math.ceil(remaining / Math.max(1, reevalStatus.targetSessions / 4)));
+        const dueLabel = reevalStatus.due
+          ? "Due now"
+          : remaining > 0
+            ? `Due in ~${estWeeks} ${estWeeks === 1 ? "week" : "weeks"}`
+            : "Next check-in soon";
+        return (
+          <section className="p-4 rounded-2xl ui-card space-y-2.5">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-xs font-bold flex items-center gap-1.5">
+                  <Award className={`w-3.5 h-3.5 shrink-0 ${reevalStatus.due ? "text-[var(--accent)]" : "text-[var(--ink-3)]"}`} />
+                  <span>
+                    Rank Re-Evaluation ·{" "}
+                    <span className={reevalStatus.due ? "text-[var(--accent)]" : "text-[var(--ink)]"}>
+                      {dueLabel}
+                    </span>
+                  </span>
+                </div>
+                <p className="text-[11px] text-[var(--ink-3)] mt-0.5 tabular-nums">
+                  {reevalStatus.sessionsLast30Days} / {reevalStatus.targetSessions} workouts (1 month at your weekly goal, not 30 days straight)
+                </p>
               </div>
-              <p className="text-[11px] text-[var(--ink-2)] mt-0.5 leading-snug">
-                {reevalStatus.reason}
-              </p>
-            </div>
-            <span className="shrink-0 text-[10px] font-semibold px-2 py-0.5 rounded-full ui-subtle tabular-nums text-[var(--ink-2)]">
-              {reevalStatus.evaluatedCount}/{reevalStatus.totalAnatomyMuscles} tested
-            </span>
-          </div>
-          <div className="space-y-1">
-            <div className="flex justify-between text-[10px] text-[var(--ink-3)] tabular-nums">
-              <span>Last 30 days consistency</span>
-              <span>
-                {reevalStatus.sessionsLast30Days} / {reevalStatus.targetSessions} workouts
-              </span>
+              {reevalStatus.suggestedLifts.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowReevalPlan((v) => !v)}
+                  className="shrink-0 px-2.5 py-1 rounded-full ui-subtle text-[10px] font-semibold text-[var(--ink-2)]"
+                >
+                  {showReevalPlan ? "Hide" : reevalStatus.due ? "Start" : "View plan"}
+                </button>
+              )}
             </div>
             <div className="h-1.5 rounded-full bg-[var(--surface-2)] overflow-hidden">
               <div
@@ -402,20 +415,22 @@ export function RanksTab({
                 }}
               />
             </div>
-          </div>
-          {reevalStatus.suggestedLifts.length > 0 && (
-            <div className="space-y-2 pt-1">
-              {REEVAL_GROUPS.map((grp) => {
-                const items = reevalStatus.suggestedLifts.filter((l) => l.group === grp.key);
-                if (items.length === 0) return null;
-                const doneCount = items.filter((l) => l.evaluatedThisCycle).length;
-                return (
-                  <div key={grp.key} className="p-2.5 rounded-xl ui-subtle space-y-2">
-                    <div className="flex items-center justify-between gap-2">
+            {(showReevalPlan || reevalStatus.due) && reevalStatus.suggestedLifts.length > 0 && (
+              <div className="space-y-2 pt-1.5 border-t border-[var(--border)]">
+                <div className="flex items-center justify-between text-[10px] text-[var(--ink-3)] tabular-nums">
+                  <span>All 19 anatomy muscles across 3 short sessions</span>
+                  <span>{reevalStatus.evaluatedCount}/{reevalStatus.totalAnatomyMuscles} tested</span>
+                </div>
+                {REEVAL_GROUPS.map((grp) => {
+                  const items = reevalStatus.suggestedLifts.filter((l) => l.group === grp.key);
+                  if (items.length === 0) return null;
+                  const doneCount = items.filter((l) => l.evaluatedThisCycle).length;
+                  return (
+                    <div key={grp.key} className="p-2.5 rounded-xl ui-subtle flex items-center justify-between gap-2">
                       <div className="min-w-0">
                         <div className="text-[11px] font-bold truncate">{grp.title}</div>
                         <div className="text-[10px] text-[var(--ink-3)] tabular-nums">
-                          {doneCount}/{items.length} evaluated
+                          {doneCount}/{items.length} tested
                         </div>
                       </div>
                       {onStartReeval && (
@@ -430,29 +445,13 @@ export function RanksTab({
                         </button>
                       )}
                     </div>
-                    <div className="flex flex-wrap gap-1">
-                      {items.map((l) => (
-                        <span
-                          key={l.muscle}
-                          title={`${l.muscleLabel}: ${l.exercise.name}`}
-                          className={`px-2 py-0.5 rounded-full text-[9px] font-medium border ${
-                            l.evaluatedThisCycle
-                              ? "bg-[var(--accent-bg)] border-[var(--accent)]/40 text-[var(--accent)]"
-                              : "bg-[var(--surface)] border-[var(--border)] text-[var(--ink-2)]"
-                          }`}
-                        >
-                          {l.evaluatedThisCycle ? "✓ " : ""}
-                          {l.muscleLabel} · {l.exercise.name.split(" ").slice(0, 2).join(" ")}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
-      )}
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        );
+      })()}
 
       {/* View Switch */}
       <div className="grid grid-cols-2 gap-1 p-1 rounded-lg ui-subtle">

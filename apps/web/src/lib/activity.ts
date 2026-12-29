@@ -9,6 +9,7 @@ export interface ActivityMeta {
 }
 
 export const ACTIVITY_OPTIONS: readonly ActivityMeta[] = [
+  { kind: "steps", label: "Steps", met: 3.2, defaultMinutes: 0, supportsDistance: false },
   { kind: "walk", label: "Walk", met: 3.5, defaultMinutes: 30, supportsDistance: true },
   { kind: "trek", label: "Trek / Hike", met: 6.0, defaultMinutes: 90, supportsDistance: true },
   { kind: "run", label: "Run", met: 8.8, defaultMinutes: 30, supportsDistance: true },
@@ -35,6 +36,18 @@ export function estimateActivityKcal(
   const safeBw = bodyWeightKg > 25 ? bodyWeightKg : 75;
   const { met } = getActivityMeta(kind);
   return Math.round(met * safeBw * (safeMin / 60));
+}
+
+export function estimateDistanceKcal(
+  kind: ActivityKind,
+  distanceKm: number,
+  bodyWeightKg: number
+): number {
+  const safeKm = Math.max(0, Math.min(500, distanceKm));
+  const safeBw = bodyWeightKg > 25 ? bodyWeightKg : 75;
+  const kcalPerKgKm =
+    kind === "run" ? 1.03 : kind === "trek" ? 0.95 : kind === "cycle" ? 0.42 : kind === "swim" ? 3.2 : 0.72;
+  return Math.round(safeKm * safeBw * kcalPerKgKm);
 }
 
 export function estimateStepsKcal(steps: number, bodyWeightKg: number): number {

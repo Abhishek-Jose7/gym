@@ -174,3 +174,20 @@ export interface AiFillMacrosResponse {
   suggestions: AiMacroSuggestion[];
   _meta?: { provider: string; model: string };
 }
+
+export interface AiActivityParseResponse {
+  is_activity: boolean;
+  error_reason?: string;
+  source_app?: string;
+  kind: "walk" | "trek" | "run" | "cycle" | "sport" | "swim" | "yoga";
+  title?: string;
+  minutes: number;
+  distance_km?: number;
+  elevation_m?: number;
+  pace_text?: string;
+  avg_hr?: number;
+  steps?: number;
+  calories?: number;
+  confidence?: ConfidenceLevel;
+  _meta?: { provider: string; model: string; quota_used?: number; quota_limit?: number };
+}

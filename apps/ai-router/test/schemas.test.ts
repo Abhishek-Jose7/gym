@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseKeyPool, timingSafeEqualStr } from "../src/env";
 import {
+  ActivityParseOutputSchema,
   CoachLiveOutputSchema,
   extractJsonString,
   LabelOcrOutputSchema,
@@ -107,5 +108,34 @@ describe("Schema parsing & tolerant markdown-fence extraction", () => {
     expect(parsed.items[0].oil_type).toBe("unknown");
     expect(parsed.items[0].source_views).toEqual(["view_1", "view_2"]);
     expect(parsed.items[0].assumptions[0].length).toBe(180);
+  });
+
+  it("parses Strava/fitness activity screenshots tolerantly and normalizes synonyms", () => {
+    const strava = JSON.stringify({
+      is_activity: true,
+      source_app: "Strava",
+      kind: "Morning Hike",
+      title: "Nandi Hills Sunrise",
+      minutes: "105",
+      distance_km: "7.8",
+      elevation_m: 412,
+      pace_text: null,
+      avg_hr: null,
+      steps: 10400,
+      calories: 720,
+      confidence: "High",
+    });
+    const out = parseAndValidateJson(strava, ActivityParseOutputSchema);
+    expect(out.is_activity).toBe(true);
+    expect(out.kind).toBe("trek");
+    const hike = parseAndValidateJson(
+      '{"is_activity":true,"source_app":"Strava","kind":"Hiking","title":"Trail","minutes":90,"distance_km":6.2,"elevation_m":350}',
+      ActivityParseOutputSchema
+    );
+    expect(hike.kind).toBe("trek");
+    expect(hike.elevation_m).toBe(350);
+    expect(out.minutes).toBe(105);
+    expect(out.steps).toBe(10400);
+    expect(out.avg_hr).toBeUndefined();
   });
 });

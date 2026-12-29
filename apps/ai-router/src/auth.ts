@@ -1,4 +1,4 @@
-import { jwtVerify, SignJWT, type JWTPayload } from "jose";
+import { createRemoteJWKSet, jwtVerify, SignJWT, type JWTPayload } from "jose";
 import { z } from "zod";
 import { timingSafeEqualStr, type Env } from "./env";
 
@@ -19,6 +19,14 @@ export const CredentialsSchema = z.object({
     .min(8, "Password must be at least 8 characters")
     .max(128),
 });
+
+export const GoogleCredentialSchema = z.object({
+  credential: z.string().min(20, "Missing Google sign-in token").max(4096, "Invalid Google sign-in token"),
+});
+
+const GOOGLE_ONLY_SENTINEL = "!google-oauth-only";
+const GOOGLE_JWKS = createRemoteJWKSet(new URL("https://www.googleapis.com/oauth2/v3/certs"));
+type JwtKeyResolver = Parameters<typeof jwtVerify>[1];
 
 export interface AuthResult {
   ok: true;
@@ -166,17 +174,80 @@ export async function loginUserInD1(
     .bind(username)
     .first<{ id: string; username: string; password_hash: string; password_salt: string }>();
 
+  const isGoogleOnly = row?.password_salt === GOOGLE_ONLY_SENTINEL;
   const valid = await verifyPassword(
     password,
-    row ? row.password_hash : DUMMY_PASSWORD_HASH_B64,
-    row ? row.password_salt : DUMMY_PASSWORD_SALT_B64
+    row && !isGoogleOnly ? row.password_hash : DUMMY_PASSWORD_HASH_B64,
+    row && !isGoogleOnly ? row.password_salt : DUMMY_PASSWORD_SALT_B64
   );
-  if (!row || !valid) {
+  if (!row || isGoogleOnly || !valid) {
     return { ok: false, status: 401, error: "INVALID_CREDENTIALS" };
   }
 
   const token = await issueSessionToken(env, { id: row.id, username: row.username });
   return { ok: true, token, user: { id: row.id, username: row.username } };
+}
+
+export async function verifyGoogleIdToken(
+  idToken: string,
+  expectedClientId: string,
+  keySet?: JwtKeyResolver
+): Promise<{ ok: true; email: string; sub: string } | { ok: false; error: string }> {
+  try {
+    const { payload } = await jwtVerify(idToken, keySet ?? GOOGLE_JWKS, {
+      issuer: ["https://accounts.google.com", "accounts.google.com"],
+      audience: expectedClientId,
+    });
+    const email = typeof payload.email === "string" ? payload.email.trim().toLowerCase() : "";
+    const sub = typeof payload.sub === "string" ? payload.sub.trim() : "";
+    if (!email || !sub || payload.email_verified !== true) {
+      return { ok: false, error: "GOOGLE_EMAIL_NOT_VERIFIED" };
+    }
+    return { ok: true, email, sub };
+  } catch {
+    return { ok: false, error: "INVALID_GOOGLE_TOKEN" };
+  }
+}
+
+export async function loginOrRegisterGoogleUserInD1(
+  env: Env,
+  idToken: string,
+  keySet?: JwtKeyResolver
+): Promise<
+  | { ok: true; token: string; user: { id: string; username: string }; isNewUser: boolean }
+  | { ok: false; status: number; error: string }
+> {
+  if (!getSecretKeyBytes(env)) {
+    return { ok: false, status: 500, error: "JWT_SECRET_NOT_CONFIGURED" };
+  }
+  const clientId = env.GOOGLE_CLIENT_ID?.trim();
+  if (!clientId) {
+    return { ok: false, status: 503, error: "GOOGLE_AUTH_NOT_CONFIGURED" };
+  }
+
+  const verified = await verifyGoogleIdToken(idToken, clientId, keySet);
+  if (!verified.ok) {
+    return { ok: false, status: 401, error: verified.error };
+  }
+
+  const existing = await env.DB.prepare("SELECT id, username FROM users WHERE username = ?1")
+    .bind(verified.email)
+    .first<{ id: string; username: string }>();
+
+  if (existing) {
+    const token = await issueSessionToken(env, { id: existing.id, username: existing.username });
+    return { ok: true, token, user: { id: existing.id, username: existing.username }, isNewUser: false };
+  }
+
+  const id = crypto.randomUUID();
+  await env.DB.prepare(
+    "INSERT INTO users (id, username, password_hash, password_salt, created_at_ms) VALUES (?1, ?2, ?3, ?4, ?5)"
+  )
+    .bind(id, verified.email, GOOGLE_ONLY_SENTINEL, GOOGLE_ONLY_SENTINEL, Date.now())
+    .run();
+
+  const token = await issueSessionToken(env, { id, username: verified.email });
+  return { ok: true, token, user: { id, username: verified.email }, isNewUser: true };
 }
 
 /**

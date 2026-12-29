@@ -1,10 +1,18 @@
-import { CredentialsSchema, loginUserInD1, registerUserInD1, verifyAuth } from "./auth";
+import {
+  CredentialsSchema,
+  GoogleCredentialSchema,
+  loginOrRegisterGoogleUserInD1,
+  loginUserInD1,
+  registerUserInD1,
+  verifyAuth,
+} from "./auth";
 import { D1CooldownStore } from "./cooldowns";
 import { buildCorsHeaders, isOriginAllowed, jsonResponse } from "./cors";
 import { pullRecordsFromD1, pushRecordsToD1, SyncPushRequestSchema } from "./d1-sync";
 import { getDailyCap, timingSafeEqualStr, type Env } from "./env";
 import { sanitizeLabelOcrOutput, sanitizeMealAnalysisOutput } from "./nutrition-math";
 import {
+  ACTIVITY_PARSE_SYSTEM_PROMPT,
   buildCorrectMealPrompt,
   buildFillMacrosPrompt,
   buildMinifiedCoachPrompt,
@@ -20,6 +28,8 @@ import { buildTextCoachProviders, buildVisionProviders } from "./providers";
 import { consumeAuthThrottle, consumeUserDailyCap } from "./rate-limit";
 import { AllRoutesExhaustedError, routeWithMultiModelFailover } from "./router";
 import {
+  ActivityParseOutputSchema,
+  ActivityParseRequestSchema,
   AnalyzeMealRequestSchema,
   CoachLiveOutputSchema,
   CoachLiveRequestSchema,
@@ -35,7 +45,36 @@ import {
   parseAndValidateJson,
   ParseMealTextRequestSchema,
 } from "./schemas";
+import { getVapidConfig, runScheduledPushDispatch } from "./push-scheduler";
+import { sendWebPushNotification } from "./web-push";
 import { nextMidnightMs } from "./time";
+import { z } from "zod";
+
+const PushSubscribeSchema = z.object({
+  endpoint: z.string().url().max(1000),
+  p256dh: z.string().min(40).max(200),
+  auth: z.string().min(10).max(100),
+  tz_offset_min: z.number().int().min(-840).max(840).optional().default(0),
+  meal_times: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(32),
+        label: z.string().min(1).max(40),
+        time: z.string().regex(/^\d{1,2}:\d{2}$/),
+        enabled: z.boolean(),
+      })
+    )
+    .max(8)
+    .optional()
+    .default([]),
+  meal_reminders_enabled: z.boolean().optional().default(false),
+  water_reminders_enabled: z.boolean().optional().default(false),
+  water_goal_ml: z.number().int().min(1000).max(8000).optional().default(3000),
+});
+
+const PushUnsubscribeSchema = z.object({
+  endpoint: z.string().url().max(1000),
+});
 
 function stripDataUrlPrefix(b64: string): string {
   const idx = b64.indexOf("base64,");
@@ -136,6 +175,49 @@ export default {
       return jsonResponse({ token: out.token, user: out.user }, path === "/api/auth/register" ? 201 : 200, cors);
     }
 
+    if (path === "/api/auth/google" && request.method === "POST") {
+      const clientIp = request.headers.get("CF-Connecting-IP") || "unknown";
+      const throttle = await consumeAuthThrottle(
+        env.DB,
+        `google:${clientIp}`,
+        30,
+        15 * 60_000
+      ).catch(() => ({ allowed: true, retryAfterSec: 0 }));
+      if (!throttle.allowed) {
+        const res = jsonResponse(
+          { error: "TOO_MANY_AUTH_ATTEMPTS", message: "Too many attempts. Please wait a bit and try again." },
+          429,
+          cors
+        );
+        res.headers.set("Retry-After", String(throttle.retryAfterSec));
+        return res;
+      }
+
+      let body: unknown;
+      try {
+        body = await request.json();
+      } catch {
+        return jsonResponse({ error: "INVALID_JSON_BODY" }, 400, cors);
+      }
+      const parsed = GoogleCredentialSchema.safeParse(body);
+      if (!parsed.success) {
+        return jsonResponse(
+          { error: "INVALID_GOOGLE_CREDENTIAL", message: parsed.error.issues[0]?.message || "Invalid Google token" },
+          400,
+          cors
+        );
+      }
+      const out = await loginOrRegisterGoogleUserInD1(env, parsed.data.credential);
+      if (!out.ok) {
+        return jsonResponse({ error: out.error }, out.status, cors);
+      }
+      return jsonResponse(
+        { token: out.token, user: out.user, isNewUser: out.isNewUser },
+        out.isNewUser ? 201 : 200,
+        cors
+      );
+    }
+
     if (path === "/api/auth/providers" && request.method === "GET") {
       return jsonResponse(
         {
@@ -143,6 +225,15 @@ export default {
           google: Boolean(env.GOOGLE_CLIENT_ID),
           googleClientId: env.GOOGLE_CLIENT_ID || null,
         },
+        200,
+        cors
+      );
+    }
+
+    if (path === "/api/push/public-key" && request.method === "GET") {
+      const vapid = getVapidConfig(env);
+      return jsonResponse(
+        { configured: Boolean(vapid), publicKey: vapid ? vapid.publicKey : null },
         200,
         cors
       );
@@ -160,6 +251,7 @@ export default {
       await env.DB.batch([
         env.DB.prepare("DELETE FROM sync_records WHERE user_id = ?1").bind(auth.userId),
         env.DB.prepare("DELETE FROM user_daily_usage WHERE user_id = ?1").bind(auth.userId),
+        env.DB.prepare("DELETE FROM push_subscriptions WHERE user_id = ?1").bind(auth.userId),
         env.DB.prepare("DELETE FROM users WHERE id = ?1").bind(auth.userId),
       ]);
       return jsonResponse({ ok: true, deleted: true }, 200, cors);
@@ -179,7 +271,12 @@ export default {
       const auth = await verifyAuth(request, env);
       if (!auth.ok) return jsonResponse({ error: auth.error }, auth.status, cors);
       const since = url.searchParams.get("since");
-      const out = await pullRecordsFromD1(env.DB, auth.userId, since);
+      const sinceTable = url.searchParams.get("since_table");
+      const sinceId = url.searchParams.get("since_id");
+      const out = await pullRecordsFromD1(env.DB, auth.userId, since, {
+        table: sinceTable,
+        id: sinceId,
+      });
       return jsonResponse(out, 200, cors);
     }
 
@@ -217,7 +314,7 @@ export default {
           return jsonResponse({ error: "INVALID_REQUEST", issues: parsed.error.issues }, 400, cors);
         }
 
-        const cap = getDailyCap(env.MAX_MEAL_SCANS_PER_DAY, 8);
+        const cap = getDailyCap(env.MAX_MEAL_SCANS_PER_DAY, 6);
         const quota = await consumeUserDailyCap(env.DB, auth.userId, "meal_scan", cap);
         if (!quota.allowed) {
           return jsonResponse(
@@ -299,7 +396,7 @@ export default {
         if (!parsed.success) {
           return jsonResponse({ error: "INVALID_REQUEST", issues: parsed.error.issues }, 400, cors);
         }
-        const cap = getDailyCap(env.MAX_MEAL_SCANS_PER_DAY, 8);
+        const cap = getDailyCap(env.MAX_MEAL_SCANS_PER_DAY, 6);
         const quota = await consumeUserDailyCap(env.DB, auth.userId, "meal_scan", cap);
         if (!quota.allowed) {
           return jsonResponse(
@@ -338,7 +435,7 @@ export default {
           return jsonResponse({ error: "INVALID_REQUEST", issues: parsed.error.issues }, 400, cors);
         }
 
-        const cap = getDailyCap(env.MAX_MEAL_SCANS_PER_DAY, 8);
+        const cap = getDailyCap(env.MAX_MEAL_SCANS_PER_DAY, 6);
         const quota = await consumeUserDailyCap(env.DB, auth.userId, "meal_scan", cap);
         if (!quota.allowed) {
           return jsonResponse(
@@ -369,6 +466,68 @@ export default {
         const sanitizedLabel = sanitizeLabelOcrOutput(result.data);
         return jsonResponse(
           { ...sanitizedLabel, _meta: { provider: result.provider, model: result.model } },
+          200,
+          cors
+        );
+      }
+
+      if (path === "/api/parse-activity") {
+        const parsed = ActivityParseRequestSchema.safeParse(bodyJson);
+        if (!parsed.success) {
+          return jsonResponse({ error: "INVALID_REQUEST", issues: parsed.error.issues }, 400, cors);
+        }
+
+        const cap = getDailyCap(env.MAX_MEAL_SCANS_PER_DAY, 6);
+        const quota = await consumeUserDailyCap(env.DB, auth.userId, "meal_scan", cap);
+        if (!quota.allowed) {
+          return jsonResponse(
+            {
+              error: "429_USER_DAILY_CAP",
+              bucket: "meal_scan",
+              limit: quota.limit,
+              reset_at: quota.resetAtIso,
+              message: `Daily scan cap (${quota.limit}/day) reached. Resets at ${quota.resetAtIso}.`,
+            },
+            429,
+            cors
+          );
+        }
+
+        const result = await routeWithMultiModelFailover(
+          env,
+          store,
+          buildVisionProviders(env),
+          {
+            kind: "vision",
+            systemPrompt: ACTIVITY_PARSE_SYSTEM_PROMPT,
+            userText: "Extract activity type, title, duration (minutes), distance (km), elevation gain (m), pace, average heart rate, steps, and calories from this fitness app screenshot.",
+            imageBase64: stripDataUrlPrefix(parsed.data.image_base64),
+            imageMimeType: parsed.data.mime_type,
+            maxTokens: 600,
+            temperature: 0.1,
+            jsonMode: true,
+          },
+          (raw) => parseAndValidateJson(raw, ActivityParseOutputSchema),
+          { endpoint: path, timeoutMs: 14_000 }
+        );
+
+        ctx.waitUntil(
+          store.logRoutingEvent?.({
+            endpoint: path,
+            provider: result.provider,
+            model: result.model,
+            keyIdx: result.keyIdx,
+            outcome: "OK",
+            latencyMs: result.attempts.at(-1)?.latencyMs ?? 0,
+            createdAtMs: Date.now(),
+          }) ?? Promise.resolve()
+        );
+
+        return jsonResponse(
+          {
+            ...result.data,
+            _meta: { provider: result.provider, model: result.model, quota_used: quota.used, quota_limit: quota.limit },
+          },
           200,
           cors
         );
@@ -631,6 +790,93 @@ export default {
         }
       }
 
+      if (path === "/api/push/subscribe") {
+        const parsed = PushSubscribeSchema.safeParse(bodyJson);
+        if (!parsed.success) {
+          return jsonResponse({ error: "INVALID_REQUEST", issues: parsed.error.issues }, 400, cors);
+        }
+        const nowMs = Date.now();
+        await env.DB.prepare(
+          `INSERT INTO push_subscriptions
+            (endpoint, user_id, p256dh, auth, tz_offset_min, meal_times_json, meal_reminders_enabled, water_reminders_enabled, water_goal_ml, created_at_ms, updated_at_ms)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)
+           ON CONFLICT(endpoint) DO UPDATE SET
+            user_id = excluded.user_id,
+            p256dh = excluded.p256dh,
+            auth = excluded.auth,
+            tz_offset_min = excluded.tz_offset_min,
+            meal_times_json = excluded.meal_times_json,
+            meal_reminders_enabled = excluded.meal_reminders_enabled,
+            water_reminders_enabled = excluded.water_reminders_enabled,
+            water_goal_ml = excluded.water_goal_ml,
+            updated_at_ms = excluded.updated_at_ms`
+        )
+          .bind(
+            parsed.data.endpoint,
+            auth.userId,
+            parsed.data.p256dh,
+            parsed.data.auth,
+            parsed.data.tz_offset_min,
+            JSON.stringify(parsed.data.meal_times),
+            parsed.data.meal_reminders_enabled ? 1 : 0,
+            parsed.data.water_reminders_enabled ? 1 : 0,
+            parsed.data.water_goal_ml,
+            nowMs
+          )
+          .run();
+        return jsonResponse({ ok: true }, 200, cors);
+      }
+
+      if (path === "/api/push/unsubscribe") {
+        const parsed = PushUnsubscribeSchema.safeParse(bodyJson);
+        if (!parsed.success) {
+          return jsonResponse({ error: "INVALID_REQUEST" }, 400, cors);
+        }
+        await env.DB.prepare("DELETE FROM push_subscriptions WHERE endpoint = ?1 AND user_id = ?2")
+          .bind(parsed.data.endpoint, auth.userId)
+          .run();
+        return jsonResponse({ ok: true }, 200, cors);
+      }
+
+      if (path === "/api/push/test") {
+        const vapid = getVapidConfig(env);
+        if (!vapid) {
+          return jsonResponse({ error: "PUSH_NOT_CONFIGURED" }, 503, cors);
+        }
+        const rows = await env.DB.prepare(
+          "SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = ?1 LIMIT 10"
+        )
+          .bind(auth.userId)
+          .all<{ endpoint: string; p256dh: string; auth: string }>();
+        let sent = 0;
+        let failed = 0;
+        let removed = 0;
+        let lastError = "";
+        for (const sub of rows.results ?? []) {
+          const res = await sendWebPushNotification(
+            sub,
+            {
+              title: "LOCKIN Push Working",
+              body: "Closed-app meal & water alerts are active on this device.",
+              tag: "lockin-push-test",
+            },
+            vapid
+          );
+          if (res.ok) sent++;
+          else {
+            failed++;
+            lastError = res.error ?? `HTTP_${res.status}`;
+            if (res.gone) {
+              await env.DB.prepare("DELETE FROM push_subscriptions WHERE endpoint = ?1")
+                .bind(sub.endpoint)
+                .run();
+              removed++;
+            }
+          }
+        }
+        return jsonResponse({ ok: sent > 0, sent, failed, removed, lastError }, 200, cors);
+      }
+
       return jsonResponse({ error: "NOT_FOUND" }, 404, cors);
     } catch (err) {
       if (err instanceof AllRoutesExhaustedError) {
@@ -646,5 +892,8 @@ export default {
       const msg = err instanceof Error ? err.message : "INTERNAL_ERROR";
       return jsonResponse({ error: "INTERNAL_ERROR", detail: msg.slice(0, 180) }, 500, cors);
     }
+  },
+  async scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil(runScheduledPushDispatch(env));
   },
 };

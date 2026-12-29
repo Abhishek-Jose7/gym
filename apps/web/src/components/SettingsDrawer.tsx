@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Bell,
   Check,
@@ -21,14 +21,24 @@ import { importBestSetsFromCsv } from "@/lib/calibration";
 import {
   clearCloudSession,
   isCloudApiConfigured,
+  isOwnerAccount,
   loginCloudAccount,
+  loginWithGoogleCredential,
   registerCloudAccount,
   type CloudUser,
 } from "@/lib/cloud-auth";
+import { GoogleSignInButton } from "./GoogleSignInButton";
 import { toLogicalDate } from "@/lib/date";
 import { db } from "@/lib/db";
 import { exportAllLogsJson, resetAllDataKeepAccount } from "@/lib/export-data";
-import { dispatchLocalNotification, getEffectiveMealTimes } from "@/lib/reminders";
+import {
+  getExistingPushSubscription,
+  isWebPushSupported,
+  subscribeDeviceToPush,
+  syncPushPreferencesIfSubscribed,
+  unsubscribeDeviceFromPush,
+} from "@/lib/push-client";
+import { getEffectiveMealTimes } from "@/lib/reminders";
 import { flushSyncQueue } from "@/lib/sync";
 import { applyTheme, getStoredTheme, type AppTheme } from "@/lib/theme";
 import type { GoalType, UnitSystem, UserProfile } from "@/types/db";
@@ -69,15 +79,36 @@ export function SettingsDrawer({
   const [notifStatus, setNotifStatus] = useState<string>(
     typeof window !== "undefined" && "Notification" in window ? Notification.permission : "off"
   );
+  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    void getExistingPushSubscription().then((s) => setPushSubscribed(Boolean(s)));
+  }, [open]);
 
   if (!open) return null;
 
   const updateProfile = async (patch: Partial<UserProfile>) => {
-    await db.users_profile.update(profile.id, {
+    const next: UserProfile = {
+      ...profile,
       ...patch,
       sync_status: "pending",
       updated_at: new Date().toISOString(),
+    };
+    await db.users_profile.update(profile.id, {
+      ...patch,
+      sync_status: "pending",
+      updated_at: next.updated_at,
     });
+    if (
+      "meal_times" in patch ||
+      "meal_reminders_enabled" in patch ||
+      "water_reminders_enabled" in patch ||
+      "water_goal_ml" in patch
+    ) {
+      void syncPushPreferencesIfSubscribed(next);
+    }
   };
 
   const handleSetTheme = (next: AppTheme) => {
@@ -113,6 +144,20 @@ export function SettingsDrawer({
       void flushSyncQueue();
     } catch (err) {
       onStatusMessage(err instanceof Error ? err.message : "Could not sign in.");
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleGoogleAuth = async (credential: string) => {
+    setAuthBusy(true);
+    try {
+      const res = await loginWithGoogleCredential(credential);
+      onCloudUserChange(res.user);
+      onStatusMessage(`Signed in as ${res.user.username}.`);
+      void flushSyncQueue();
+    } catch (err) {
+      onStatusMessage(err instanceof Error ? err.message : "Could not sign in with Google.");
     } finally {
       setAuthBusy(false);
     }
@@ -305,9 +350,11 @@ export function SettingsDrawer({
             >
               <span className="flex items-center gap-2">
                 <Bell className="w-4 h-4 text-[var(--ink-2)]" />
-                Notifications permission
+                Notifications
               </span>
-              <span className="capitalize text-[var(--ink-3)]">{notifStatus}</span>
+              <span className="text-[var(--ink-3)]">
+                {notifStatus === "granted" ? "Allowed" : notifStatus === "denied" ? "Blocked" : "Off"}
+              </span>
             </button>
           </div>
 
@@ -395,27 +442,46 @@ export function SettingsDrawer({
                 ))}
               </div>
             </div>
-            <button
-              type="button"
-              onClick={async () => {
-                const mode = await dispatchLocalNotification(
-                  "LOCKIN Reminder Test",
-                  "Meal and water nudges will look like this.",
-                  "lockin-test"
-                );
-                onStatusMessage(
-                  mode === "os"
-                    ? "Test notification sent!"
-                    : "In-app reminders ready — allow browser notifications above for OS alerts."
-                );
-              }}
-              className="w-full py-2 rounded-lg ui-subtle text-[11px] font-medium text-[var(--ink-2)]"
-            >
-              Send test alert
-            </button>
-            <p className="text-[10px] text-[var(--ink-3)] leading-relaxed">
-              Alerts fire while LOCKIN is open or in the background; true closed-app push notifications aren&apos;t enabled yet on the free tier.
-            </p>
+            <div className="pt-2 border-t border-[var(--border)] flex items-center justify-between text-xs gap-2">
+              <div className="min-w-0">
+                <div className="font-medium text-[var(--ink)]">Push reminders</div>
+                <div className="text-[10px] text-[var(--ink-3)]">
+                  Reminds you even when LOCKIN is closed
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={pushBusy}
+                onClick={async () => {
+                  if (!isWebPushSupported()) {
+                    onStatusMessage("On iPhone, add LOCKIN to your Home Screen to enable reminders.");
+                    return;
+                  }
+                  setPushBusy(true);
+                  try {
+                    if (pushSubscribed) {
+                      await unsubscribeDeviceFromPush();
+                      setPushSubscribed(false);
+                      onStatusMessage("Push reminders turned off on this device.");
+                    } else {
+                      await subscribeDeviceToPush(profile);
+                      setPushSubscribed(true);
+                      setNotifStatus("granted");
+                      onStatusMessage("Push reminders turned on!");
+                    }
+                  } catch (err) {
+                    onStatusMessage(err instanceof Error ? err.message : "Could not update reminders.");
+                  } finally {
+                    setPushBusy(false);
+                  }
+                }}
+                className={`shrink-0 px-3 py-1.5 rounded-lg text-[11px] font-semibold disabled:opacity-50 ${
+                  pushSubscribed ? "bg-[var(--accent-bg)] text-[var(--accent)]" : "btn-electric"
+                }`}
+              >
+                {pushBusy ? "…" : pushSubscribed ? "On" : "Enable"}
+              </button>
+            </div>
           </div>
 
           {/* Daily Nutrition Targets */}
@@ -559,7 +625,13 @@ export function SettingsDrawer({
                   </div>
                 </div>
               ) : (
-                <div className="space-y-2">
+                <div className="space-y-2.5">
+                  <GoogleSignInButton disabled={authBusy} onCredential={(c) => void handleGoogleAuth(c)} />
+                  <div className="flex items-center gap-2 text-[10px] text-[var(--ink-3)]">
+                    <span className="h-px flex-1 bg-[var(--border)]" />
+                    <span>or</span>
+                    <span className="h-px flex-1 bg-[var(--border)]" />
+                  </div>
                   <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg ui-subtle">
                     {(["register", "login"] as const).map((m) => (
                       <button
@@ -643,39 +715,40 @@ export function SettingsDrawer({
             Download backup of my data
           </button>
 
-          {!confirmReset ? (
-            <button
-              type="button"
-              onClick={() => setConfirmReset(true)}
-              className="w-full py-3 rounded-xl border border-[var(--border-strong)] bg-[var(--red-bg)] text-[var(--red)] text-xs font-semibold flex items-center justify-center gap-2"
-            >
-              <RotateCcw className="w-4 h-4" />
-              Wipe all data &amp; restart setup
-            </button>
-          ) : (
-            <div className="p-4 rounded-xl bg-[var(--red-bg)] border border-[var(--red)]/35 space-y-2.5">
-              <p className="text-xs text-[var(--red)] font-medium leading-relaxed">
-                This clears all workouts, meals, weights, splits, and photos{cloudUser ? ` for ${cloudUser.username}` : ""} and restarts setup from Step 1. Your login stays active.
-              </p>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setConfirmReset(false)}
-                  className="py-2 rounded-lg ui-card text-xs font-medium"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  disabled={resetBusy}
-                  onClick={() => void handleResetAll()}
-                  className="py-2 rounded-lg bg-[var(--red)] text-white text-xs font-semibold"
-                >
-                  {resetBusy ? "Clearing..." : "Yes, wipe & restart"}
-                </button>
+          {isOwnerAccount(cloudUser) &&
+            (!confirmReset ? (
+              <button
+                type="button"
+                onClick={() => setConfirmReset(true)}
+                className="w-full py-3 rounded-xl border border-[var(--border-strong)] bg-[var(--red-bg)] text-[var(--red)] text-xs font-semibold flex items-center justify-center gap-2"
+              >
+                <RotateCcw className="w-4 h-4" />
+                Wipe all data &amp; restart setup
+              </button>
+            ) : (
+              <div className="p-4 rounded-xl bg-[var(--red-bg)] border border-[var(--red)]/35 space-y-2.5">
+                <p className="text-xs text-[var(--red)] font-medium leading-relaxed">
+                  This clears all workouts, meals, weights, splits, and photos{cloudUser ? ` for ${cloudUser.username}` : ""} and restarts setup from Step 1. Your login stays active.
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmReset(false)}
+                    className="py-2 rounded-lg ui-card text-xs font-medium"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={resetBusy}
+                    onClick={() => void handleResetAll()}
+                    className="py-2 rounded-lg bg-[var(--red)] text-white text-xs font-semibold"
+                  >
+                    {resetBusy ? "Clearing..." : "Yes, wipe & restart"}
+                  </button>
+                </div>
               </div>
-            </div>
-          )}
+            ))}
         </div>
       </div>
     </div>

@@ -22,9 +22,12 @@ import {
   getStoredUser,
   isCloudApiConfigured,
   loginCloudAccount,
+  loginWithGoogleCredential,
   registerCloudAccount,
   type CloudUser,
 } from "@/lib/cloud-auth";
+import { GoogleSignInButton } from "./GoogleSignInButton";
+import { LockinLogo } from "./LockinLogo";
 import { toLogicalDate } from "@/lib/date";
 import { db } from "@/lib/db";
 import { DEFAULT_LOCAL_USER_ID, DEFAULT_MEAL_TIMES } from "@/lib/defaults";
@@ -185,6 +188,41 @@ export function OnboardingModal({
       setStep(1);
     } catch (err) {
       setAuthErr(err instanceof Error ? err.message : "Could not sign in.");
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleStep0Google = async (credential: string) => {
+    setAuthBusy(true);
+    setAuthErr(null);
+    try {
+      const res = await loginWithGoogleCredential(credential);
+      onCloudUserChange(res.user);
+
+      if (!res.isNewUser) {
+        const pull = await pullCloudAccountOnly();
+        if (pull.hasCompletedProfile) {
+          onComplete(`Welcome back, ${res.user.username}!`);
+          return;
+        }
+      }
+
+      const existing = await db.users_profile.get(res.user.id);
+      if (!existing) {
+        await db.users_profile.put({
+          ...profile,
+          id: res.user.id,
+          sync_status: "pending",
+          updated_at: new Date().toISOString(),
+        });
+        if (profile.id === DEFAULT_LOCAL_USER_ID && profile.id !== res.user.id) {
+          await db.users_profile.delete(DEFAULT_LOCAL_USER_ID).catch(() => {});
+        }
+      }
+      setStep(1);
+    } catch (err) {
+      setAuthErr(err instanceof Error ? err.message : "Could not sign in with Google.");
     } finally {
       setAuthBusy(false);
     }
@@ -394,19 +432,8 @@ export function OnboardingModal({
           <div className="pt-safe flex flex-col justify-center min-h-[82vh] py-6">
             <div className="w-full max-w-sm mx-auto space-y-7">
               <div className="text-center space-y-3">
-                <div className="mx-auto w-14 h-14 rounded-[18px] bg-[var(--surface)] border border-[var(--border)] flex items-center justify-center">
-                  <svg
-                    width="28"
-                    height="28"
-                    viewBox="0 0 44 44"
-                    fill="none"
-                    aria-hidden="true"
-                    className="text-[var(--ink)]"
-                  >
-                    <rect x="6" y="13" width="6" height="18" rx="2" fill="currentColor" />
-                    <rect x="32" y="13" width="6" height="18" rx="2" fill="currentColor" />
-                    <rect x="12" y="19" width="20" height="6" rx="2" fill="currentColor" />
-                  </svg>
+                <div className="mx-auto w-16 h-16 rounded-[20px] bg-[var(--surface)] border border-[var(--border)] flex items-center justify-center">
+                  <LockinLogo size={38} className="text-[var(--ink)]" />
                 </div>
                 <div className="space-y-1">
                   <p className="text-[11px] font-semibold tracking-[0.28em] uppercase text-[var(--ink-3)]">
@@ -424,6 +451,12 @@ export function OnboardingModal({
               </div>
 
               <div className="p-5 rounded-[24px] ui-card space-y-3.5">
+                <GoogleSignInButton disabled={authBusy} onCredential={(c) => void handleStep0Google(c)} />
+                <div className="flex items-center gap-3 text-[11px] text-[var(--ink-3)]">
+                  <span className="h-px flex-1 bg-[var(--border)]" />
+                  <span>or</span>
+                  <span className="h-px flex-1 bg-[var(--border)]" />
+                </div>
                 <div className="grid grid-cols-2 gap-1 p-1 rounded-full bg-[var(--surface-2)]">
                   {(["login", "register"] as const).map((m) => (
                     <button
@@ -482,7 +515,14 @@ export function OnboardingModal({
               </div>
 
               <p className="text-center text-[11px] text-[var(--ink-3)]">
-                Progress photos stay encrypted on your device only.
+                Progress photos stay encrypted on your device only.{" "}
+                <a href="/privacy" className="underline underline-offset-2 hover:text-[var(--ink-2)]">
+                  Privacy
+                </a>{" "}
+                ·{" "}
+                <a href="/terms" className="underline underline-offset-2 hover:text-[var(--ink-2)]">
+                  Terms
+                </a>
               </p>
             </div>
           </div>
@@ -582,9 +622,9 @@ export function OnboardingModal({
         {step === 2 && (
           <>
             <div>
-              <h1 className="text-2xl font-bold tracking-tight">Body stats &amp; starting macros</h1>
+              <h1 className="text-2xl font-bold tracking-tight">Body stats &amp; estimated targets</h1>
               <p className="text-xs text-[var(--ink-2)] mt-1">
-                Every Sunday, the adaptive TDEE engine nudges these ±50–150 kcal based on your real EMA weight trend.
+                All targets are estimates. Every Sunday, the adaptive check-in nudges them ±50–150 kcal based on your real weight trend.
               </p>
             </div>
             <div className="grid grid-cols-3 gap-2.5">

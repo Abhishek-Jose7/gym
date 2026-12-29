@@ -89,70 +89,101 @@ export async function flushSyncQueue(): Promise<{
       Authorization: `Bearer ${token}`,
     };
 
-    // 1. PULL FIRST (prevents multi-tab / multi-device stale overwrites on visibilitychange!)
+    // 1. PULL FIRST (paginated zero-gap delta sync; prevents multi-tab/multi-device stale overwrites)
     const lastPull = window.localStorage.getItem(LAST_PULL_KEY);
-    const pullUrl = `${baseUrl}/api/sync/pull${lastPull ? `?since=${encodeURIComponent(lastPull)}` : ""}`;
-    const pullRes = await fetchWithTimeout(
-      pullUrl,
-      { method: "GET", headers: authHeaders },
-      12_000
-    );
+    let cursorSince = lastPull;
+    let cursorTable: string | null = null;
+    let cursorId: string | null = null;
+    let firstServerTime: string | null = null;
+    let finishedPull = false;
+    let sawProfileForUser = false;
 
-    if (pullRes.status === 401) {
-      // Never wipe local Dexie or redirect mid-workout — caller displays gentle reconnect notice
-      return { pushed: 0, pulled: 0, authExpired: true, error: "SESSION_EXPIRED" };
-    }
-    if (!pullRes.ok) {
-      throw new Error(`SYNC_PULL_HTTP_${pullRes.status}`);
-    }
+    for (let page = 0; page < 20; page++) {
+      const qs = new URLSearchParams();
+      if (cursorSince) qs.set("since", cursorSince);
+      if (cursorTable && cursorId) {
+        qs.set("since_table", cursorTable);
+        qs.set("since_id", cursorId);
+      }
+      const pullUrl = `${baseUrl}/api/sync/pull${qs.toString() ? `?${qs.toString()}` : ""}`;
+      const pullRes = await fetchWithTimeout(
+        pullUrl,
+        { method: "GET", headers: authHeaders },
+        12_000
+      );
 
-    const pullData = (await pullRes.json()) as {
-      server_time: string;
-      records: Array<{
-        table: SyncTableName;
-        id: string;
-        updated_at: string;
-        deleted_at: string | null;
-        data: Record<string, unknown>;
-      }>;
-    };
+      if (pullRes.status === 401) {
+        // Never wipe local Dexie or redirect mid-workout — caller displays gentle reconnect notice
+        return { pushed: 0, pulled: 0, authExpired: true, error: "SESSION_EXPIRED" };
+      }
+      if (!pullRes.ok) {
+        throw new Error(`SYNC_PULL_HTTP_${pullRes.status}`);
+      }
 
-    for (const remote of pullData.records) {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const local = (await (db as any)[remote.table].get(remote.id)) as Record<string, unknown> | undefined;
-      const remoteTs = Date.parse(remote.updated_at || "0");
-      const localTs = local ? Date.parse(String(local.updated_at ?? "0")) : -1;
+      const pullData = (await pullRes.json()) as {
+        server_time: string;
+        has_more?: boolean;
+        next_cursor?: { since: string; since_table: string; since_id: string } | null;
+        records: Array<{
+          table: SyncTableName;
+          id: string;
+          updated_at: string;
+          deleted_at: string | null;
+          data: Record<string, unknown>;
+        }>;
+      };
 
-      if (!local || remoteTs > localTs) {
-        const merged: Record<string, unknown> = {
-          ...(local ?? {}),
-          ...remote.data,
-          id: remote.id,
-          updated_at: remote.updated_at,
-          deleted_at: remote.deleted_at,
-          sync_status: "synced",
-        };
-        if (remote.table === "body_metrics" && local) {
-          (merged as unknown as BodyMetric).encrypted_photo_key = (local as unknown as BodyMetric).encrypted_photo_key ?? null;
-        }
-        if (remote.table === "meal_logs" && local) {
-          (merged as unknown as MealLog).local_thumb_blob_key = (local as unknown as MealLog).local_thumb_blob_key ?? null;
-        }
-        if (remote.table === "exercises" && local) {
-          (merged as unknown as Exercise).local_icon_blob_key = (local as unknown as Exercise).local_icon_blob_key ?? null;
-        }
+      if (!firstServerTime && pullData.server_time) {
+        firstServerTime = pullData.server_time;
+      }
+
+      for (const remote of pullData.records) {
+        if (remote.table === "users_profile" && remote.id === user.id) sawProfileForUser = true;
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        await (db as any)[remote.table].put(merged);
-        pulled++;
+        const local = (await (db as any)[remote.table].get(remote.id)) as Record<string, unknown> | undefined;
+        const remoteTs = Date.parse(remote.updated_at || "0");
+        const localTs = local ? Date.parse(String(local.updated_at ?? "0")) : -1;
+
+        if (!local || remoteTs > localTs) {
+          const merged: Record<string, unknown> = {
+            ...(local ?? {}),
+            ...remote.data,
+            id: remote.id,
+            updated_at: remote.updated_at,
+            deleted_at: remote.deleted_at,
+            sync_status: "synced",
+          };
+          if (remote.table === "body_metrics" && local) {
+            (merged as unknown as BodyMetric).encrypted_photo_key = (local as unknown as BodyMetric).encrypted_photo_key ?? null;
+          }
+          if (remote.table === "meal_logs" && local) {
+            (merged as unknown as MealLog).local_thumb_blob_key = (local as unknown as MealLog).local_thumb_blob_key ?? null;
+          }
+          if (remote.table === "exercises" && local) {
+            (merged as unknown as Exercise).local_icon_blob_key = (local as unknown as Exercise).local_icon_blob_key ?? null;
+          }
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          await (db as any)[remote.table].put(merged);
+          pulled++;
+        }
+      }
+
+      if (pullData.has_more && pullData.next_cursor) {
+        cursorSince = pullData.next_cursor.since;
+        cursorTable = pullData.next_cursor.since_table;
+        cursorId = pullData.next_cursor.since_id;
+      } else {
+        finishedPull = true;
+        break;
       }
     }
 
-    if (pullData.server_time) {
-      window.localStorage.setItem(LAST_PULL_KEY, pullData.server_time);
+    if (finishedPull && firstServerTime) {
+      window.localStorage.setItem(LAST_PULL_KEY, firstServerTime);
     }
 
     // If cloud profile arrived for the signed-in account, drop any blank local placeholder profile
-    if (pullData.records.some((r) => r.table === "users_profile" && r.id === user.id) && user.id !== DEFAULT_LOCAL_USER_ID) {
+    if (sawProfileForUser && user.id !== DEFAULT_LOCAL_USER_ID) {
       await db.users_profile.delete(DEFAULT_LOCAL_USER_ID).catch(() => {});
     }
 
@@ -267,65 +298,94 @@ export async function pullCloudAccountOnly(): Promise<{
   if (!baseUrl || !token || !user) return { pulled: 0, hasCompletedProfile: false, error: "NOT_SIGNED_IN" };
 
   try {
-    const res = await fetchWithTimeout(
-      `${baseUrl}/api/sync/pull`,
-      {
-        method: "GET",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-      },
-      12_000
-    );
-    if (!res.ok) return { pulled: 0, hasCompletedProfile: false, error: `HTTP_${res.status}` };
-
-    const pullData = (await res.json()) as {
-      server_time: string;
-      records: Array<{
-        table: SyncTableName;
-        id: string;
-        updated_at: string;
-        deleted_at: string | null;
-        data: Record<string, unknown>;
-      }>;
-    };
-
     let pulled = 0;
     let hasCompletedProfile = false;
-    for (const remote of pullData.records) {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const local = (await (db as any)[remote.table].get(remote.id)) as Record<string, unknown> | undefined;
-      const merged: Record<string, unknown> = {
-        ...(local ?? {}),
-        ...remote.data,
-        id: remote.id,
-        updated_at: remote.updated_at,
-        deleted_at: remote.deleted_at,
-        sync_status: "synced",
+    let sawProfileForUser = false;
+    let firstServerTime: string | null = null;
+    let finishedPull = false;
+    let cursorSince: string | null = null;
+    let cursorTable: string | null = null;
+    let cursorId: string | null = null;
+
+    for (let page = 0; page < 20; page++) {
+      const qs = new URLSearchParams();
+      if (cursorSince) qs.set("since", cursorSince);
+      if (cursorTable && cursorId) {
+        qs.set("since_table", cursorTable);
+        qs.set("since_id", cursorId);
+      }
+      const res = await fetchWithTimeout(
+        `${baseUrl}/api/sync/pull${qs.toString() ? `?${qs.toString()}` : ""}`,
+        {
+          method: "GET",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+        },
+        12_000
+      );
+      if (!res.ok) return { pulled, hasCompletedProfile, error: `HTTP_${res.status}` };
+
+      const pullData = (await res.json()) as {
+        server_time: string;
+        has_more?: boolean;
+        next_cursor?: { since: string; since_table: string; since_id: string } | null;
+        records: Array<{
+          table: SyncTableName;
+          id: string;
+          updated_at: string;
+          deleted_at: string | null;
+          data: Record<string, unknown>;
+        }>;
       };
-      if (remote.table === "body_metrics" && local) {
-        (merged as unknown as BodyMetric).encrypted_photo_key = (local as unknown as BodyMetric).encrypted_photo_key ?? null;
+
+      if (!firstServerTime && pullData.server_time) firstServerTime = pullData.server_time;
+
+      for (const remote of pullData.records) {
+        if (remote.table === "users_profile" && remote.id === user.id) sawProfileForUser = true;
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const local = (await (db as any)[remote.table].get(remote.id)) as Record<string, unknown> | undefined;
+        const merged: Record<string, unknown> = {
+          ...(local ?? {}),
+          ...remote.data,
+          id: remote.id,
+          updated_at: remote.updated_at,
+          deleted_at: remote.deleted_at,
+          sync_status: "synced",
+        };
+        if (remote.table === "body_metrics" && local) {
+          (merged as unknown as BodyMetric).encrypted_photo_key = (local as unknown as BodyMetric).encrypted_photo_key ?? null;
+        }
+        if (remote.table === "meal_logs" && local) {
+          (merged as unknown as MealLog).local_thumb_blob_key = (local as unknown as MealLog).local_thumb_blob_key ?? null;
+        }
+        if (remote.table === "exercises" && local) {
+          (merged as unknown as Exercise).local_icon_blob_key = (local as unknown as Exercise).local_icon_blob_key ?? null;
+        }
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        await (db as any)[remote.table].put(merged);
+        pulled++;
+        if (remote.table === "users_profile" && remote.id === user.id && Boolean(merged.onboarding_complete)) {
+          hasCompletedProfile = true;
+        }
       }
-      if (remote.table === "meal_logs" && local) {
-        (merged as unknown as MealLog).local_thumb_blob_key = (local as unknown as MealLog).local_thumb_blob_key ?? null;
-      }
-      if (remote.table === "exercises" && local) {
-        (merged as unknown as Exercise).local_icon_blob_key = (local as unknown as Exercise).local_icon_blob_key ?? null;
-      }
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      await (db as any)[remote.table].put(merged);
-      pulled++;
-      if (remote.table === "users_profile" && remote.id === user.id && Boolean(merged.onboarding_complete)) {
-        hasCompletedProfile = true;
+
+      if (pullData.has_more && pullData.next_cursor) {
+        cursorSince = pullData.next_cursor.since;
+        cursorTable = pullData.next_cursor.since_table;
+        cursorId = pullData.next_cursor.since_id;
+      } else {
+        finishedPull = true;
+        break;
       }
     }
 
-    if (pullData.records.some((r) => r.table === "users_profile" && r.id === user.id) && user.id !== DEFAULT_LOCAL_USER_ID) {
+    if (sawProfileForUser && user.id !== DEFAULT_LOCAL_USER_ID) {
       await db.users_profile.delete(DEFAULT_LOCAL_USER_ID).catch(() => {});
     }
-    if (pullData.server_time) {
-      window.localStorage.setItem(LAST_PULL_KEY, pullData.server_time);
+    if (finishedPull && firstServerTime) {
+      window.localStorage.setItem(LAST_PULL_KEY, firstServerTime);
     }
     if (pulled > 0) broadcastDataChange("sync_pull");
     return { pulled, hasCompletedProfile };

@@ -435,3 +435,75 @@ export const GenerateVisualRequestSchema = z.object({
   prompt: z.string().min(4).max(320),
   cache_hash: z.string().min(8).max(128).optional(),
 });
+
+const ACTIVITY_KIND_ALIASES: Record<string, string> = {
+  walk: "walk",
+  walking: "walk",
+  stroll: "walk",
+  trek: "trek",
+  trekking: "trek",
+  hike: "trek",
+  hiking: "trek",
+  trail: "trek",
+  trail_run: "run",
+  run: "run",
+  running: "run",
+  jog: "run",
+  jogging: "run",
+  sprint: "run",
+  cycle: "cycle",
+  cycling: "cycle",
+  bike: "cycle",
+  biking: "cycle",
+  ride: "cycle",
+  mountain_bike: "cycle",
+  sport: "sport",
+  sports: "sport",
+  football: "sport",
+  soccer: "sport",
+  cricket: "sport",
+  badminton: "sport",
+  basketball: "sport",
+  tennis: "sport",
+  pickleball: "sport",
+  swim: "swim",
+  swimming: "swim",
+  yoga: "yoga",
+  pilates: "yoga",
+  mobility: "yoga",
+  stretch: "yoga",
+};
+
+export const ActivityParseRequestSchema = z.object({
+  image_base64: z.string().min(20).max(280_000),
+  mime_type: z.enum(["image/webp", "image/jpeg", "image/png"]).default("image/webp"),
+});
+
+export const ActivityParseOutputSchema = z.object({
+  is_activity: z.preprocess((v) => (typeof v === "boolean" ? v : true), z.boolean()).default(true),
+  error_reason: optString(240, ""),
+  source_app: optString(60, ""),
+  kind: z.preprocess((v) => {
+    if (typeof v !== "string") return "walk";
+    const key = v.trim().toLowerCase().replace(/[\s-]+/g, "_");
+    if (ACTIVITY_KIND_ALIASES[key]) return ACTIVITY_KIND_ALIASES[key];
+    if (/hike|trek|trail/.test(key)) return "trek";
+    if (/run|jog|sprint/.test(key)) return "run";
+    if (/cycl|bike|ride|mtb/.test(key)) return "cycle";
+    if (/swim/.test(key)) return "swim";
+    if (/walk|stroll/.test(key)) return "walk";
+    if (/yoga|pilat|mobil|stretch/.test(key)) return "yoga";
+    return "sport";
+  }, z.enum(["walk", "trek", "run", "cycle", "sport", "swim", "yoga"]).catch("walk")),
+  title: optString(80, "Outdoor Activity"),
+  minutes: clampedNumber(0, 1440, 0),
+  distance_km: optNumber(0, 500),
+  elevation_m: optNumber(0, 15_000),
+  pace_text: optString(32, ""),
+  avg_hr: optNumber(30, 240),
+  steps: optNumber(0, 150_000),
+  calories: optNumber(0, 10_000),
+  confidence: ConfidenceSchema.catch("medium").optional().default("medium"),
+});
+
+export type ActivityParseOutput = z.infer<typeof ActivityParseOutputSchema>;

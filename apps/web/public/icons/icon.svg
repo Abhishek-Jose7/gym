@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" rx="112" fill="#050505"/>
+  <rect x="8" y="8" width="496" height="496" rx="104" fill="none" stroke="#1E2026" stroke-width="4"/>
+  
+  <g transform="translate(266 256) skewX(-12.5) translate(-256 -256)">
+    <!-- Solid angled padlock body (wedge top rising sharply left->right) -->
+    <path d="M138 408 L138 274 L374 226 L374 408 Z" fill="#FFFFFF"/>
+    <!-- Octagonal angular shackle with crisp parallel gap snapping into the body -->
+    <path fill-rule="evenodd" d="
+      M174 244 L174 162 L222 104 L290 104 L338 162 L338 210
+      L298 218 L298 176 L273 144 L239 144 L214 176 L214 236 Z
+    " fill="#FFFFFF"/>
+  </g>
+
+</svg>

@@ -1,5 +1,6 @@
 import { getApiBaseUrl, getStoredToken } from "./cloud-auth";
 import type {
+  AiActivityParseResponse,
   AiCoachLiveResponse,
   AiFillMacrosResponse,
   AiLabelOcrResponse,
@@ -101,6 +102,20 @@ export function ocrNutritionLabel(input: {
 
 export function parseMealText(text: string): Promise<AiMealAnalysisResponse> {
   return postToRouter<AiMealAnalysisResponse>("/api/parse-meal-text", { text }, 22_000);
+}
+
+export function parseActivityScreenshot(input: {
+  imageBase64: string;
+  mimeType?: "image/webp" | "image/jpeg" | "image/png";
+}): Promise<AiActivityParseResponse> {
+  return postToRouter<AiActivityParseResponse>(
+    "/api/parse-activity",
+    {
+      image_base64: input.imageBase64,
+      mime_type: input.mimeType ?? "image/webp",
+    },
+    38_000
+  );
 }
 
 export function correctMealItems(

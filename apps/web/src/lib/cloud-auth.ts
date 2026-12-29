@@ -8,7 +8,17 @@ export interface CloudUser {
   username: string;
 }
 
+const OWNER_USERNAMES = new Set(["abhiscarl", "abhishekjose780@gmail.com"]);
+
+export function isOwnerAccount(user: CloudUser | null | undefined): boolean {
+  if (!user?.username) return false;
+  return OWNER_USERNAMES.has(user.username.trim().toLowerCase());
+}
+
 const PRODUCTION_API_URL = "https://lockin-api.spect3rum.workers.dev";
+export const GOOGLE_CLIENT_ID =
+  process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID?.trim() ||
+  "921373106299-st7qe337mvc5c3v7tl5pad5j0u49b31r.apps.googleusercontent.com";
 const DEFAULT_API_URL =
   process.env.NEXT_PUBLIC_AI_ROUTER_URL?.trim().replace(/\/+$/, "") ||
   (process.env.NODE_ENV === "production" ? PRODUCTION_API_URL : "");
@@ -98,4 +108,34 @@ export function registerCloudAccount(username: string, password: string) {
 
 export function loginCloudAccount(username: string, password: string) {
   return authenticate("/api/auth/login", username, password);
+}
+
+export async function loginWithGoogleCredential(
+  credential: string
+): Promise<{ user: CloudUser; token: string; isNewUser: boolean }> {
+  const baseUrl = getApiBaseUrl();
+  if (!baseUrl) {
+    throw new Error("Cloud backup isn't available right now. You can continue offline.");
+  }
+  const res = await fetchWithTimeout(
+    `${baseUrl}/api/auth/google`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ credential }),
+    },
+    12_000
+  );
+  const data = (await res.json().catch(() => ({}))) as {
+    token?: string;
+    user?: CloudUser;
+    isNewUser?: boolean;
+    error?: string;
+    message?: string;
+  };
+  if (!res.ok || !data.token || !data.user) {
+    throw new Error(data.message || data.error || `HTTP_${res.status}`);
+  }
+  saveSession(data.token, data.user);
+  return { user: data.user, token: data.token, isNewUser: Boolean(data.isNewUser) };
 }

@@ -405,6 +405,16 @@ describe("Timezone Reset Math & Token Guardrails", () => {
             const key = `${args[0]}:${args[1]}:${args[2]}`;
             return {
               async first() {
+                if (sql.includes("INSERT INTO user_daily_usage") && sql.includes("RETURNING count")) {
+                  const limit = Number(args[4]);
+                  const curr = store.get(key) ?? 0;
+                  if (curr < limit) {
+                    const next = curr + 1;
+                    store.set(key, next);
+                    return { count: next };
+                  }
+                  return null;
+                }
                 if (sql.includes("SELECT count")) {
                   const c = store.get(key);
                   return c !== undefined ? { count: c } : null;

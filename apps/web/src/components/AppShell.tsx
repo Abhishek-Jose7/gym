@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { AlertCircle, Undo2 } from "lucide-react";
 import { analyzeMealPhoto } from "@/lib/ai-client";
-import { computeAllBadges } from "@/lib/badges";
+import { computeAllBadges, type BadgeStatus } from "@/lib/badges";
 import { getStoredUser, type CloudUser } from "@/lib/cloud-auth";
 import { addDays, toLogicalDate, yesterdayLogicalDate } from "@/lib/date";
 import { db, ensureDatabaseSeeded } from "@/lib/db";
@@ -37,11 +37,13 @@ import { attachSyncListeners, countPendingSyncRows } from "@/lib/sync";
 import { displayToKg, effectiveLoadKg, kgToDisplay } from "@/lib/units";
 import { uuidv7 } from "@/lib/uuid";
 import { ActiveWorkoutSheet } from "./ActiveWorkoutSheet";
+import { BadgeUnlockModal } from "./BadgeUnlockModal";
 import { BottomNav, type AppTab } from "./BottomNav";
 import { FabActionSheet } from "./FabActionSheet";
 import { FillMacrosModal } from "./FillMacrosModal";
 import { InstallPwaPrompt } from "./InstallPwaPrompt";
 import { InstallTopBanner } from "./InstallTopBanner";
+import { LockinLogo } from "./LockinLogo";
 import { MealCaptureModal, type CaptureInitialMode } from "./MealCaptureModal";
 import { MealReviewSheet, type MealDraft } from "./MealReviewSheet";
 import { OnboardingModal } from "./OnboardingModal";
@@ -77,6 +79,8 @@ export function AppShell() {
   const [mealDraft, setMealDraft] = useState<MealDraft | null>(null);
   const [workoutMinimized, setWorkoutMinimized] = useState(false);
   const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
+  const [badgeQueue, setBadgeQueue] = useState<BadgeStatus[]>([]);
+  const seenBadgesInitRef = useRef(false);
   const [toast, setToast] = useState<string | null>(null);
   const [undoBanner, setUndoBanner] = useState<{ label: string; onUndo: () => Promise<void> } | null>(null);
   const undoTimerRef = useRef<number | null>(null);
@@ -540,6 +544,111 @@ export function AppShell() {
     latestBodyWeightKg,
   ]);
 
+  // Detect newly unlocked badges and pop them onto the screen with Share!
+  useEffect(() => {
+    if (!seeded || !profile) return;
+    const key = `lockin_seen_badges_${profile.id}`;
+    const unlocked = allBadges.filter((b) => b.unlocked);
+    try {
+      const raw = window.localStorage.getItem(key);
+      if (!raw) {
+        if (!seenBadgesInitRef.current) {
+          seenBadgesInitRef.current = true;
+          window.localStorage.setItem(key, JSON.stringify(unlocked.map((b) => b.id)));
+        }
+        return;
+      }
+      seenBadgesInitRef.current = true;
+      const seen = new Set<string>(JSON.parse(raw) as string[]);
+      const fresh = unlocked.filter((b) => !seen.has(b.id));
+      if (fresh.length > 0) {
+        for (const b of fresh) seen.add(b.id);
+        window.localStorage.setItem(key, JSON.stringify(Array.from(seen)));
+        setBadgeQueue((prev) => [...prev, ...fresh]);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [seeded, profile, allBadges]);
+
+  // Android/iOS swipe-back history guard: closes modals -> minimizes workout -> returns to Today instead of closing PWA
+  const hasOverlayOpen = Boolean(
+    badgeQueue.length > 0 ||
+      mealDraft ||
+      captureOpen ||
+      settingsOpen ||
+      fillMacrosOpen ||
+      fabOpen ||
+      dayPickerOpen ||
+      editingSessionId
+  );
+  const workoutExpanded = Boolean(activeSession && !workoutMinimized);
+  const backHandlerRef = useRef<() => boolean>(() => false);
+  backHandlerRef.current = () => {
+    if (badgeQueue.length > 0) {
+      setBadgeQueue((q) => q.slice(1));
+      return true;
+    }
+    if (mealDraft) {
+      setMealDraft(null);
+      return true;
+    }
+    if (editingSessionId) {
+      setEditingSessionId(null);
+      return true;
+    }
+    if (captureOpen) {
+      setCaptureOpen(false);
+      return true;
+    }
+    if (fillMacrosOpen) {
+      setFillMacrosOpen(false);
+      return true;
+    }
+    if (settingsOpen) {
+      setSettingsOpen(false);
+      return true;
+    }
+    if (dayPickerOpen) {
+      setDayPickerOpen(false);
+      return true;
+    }
+    if (fabOpen) {
+      setFabOpen(false);
+      return true;
+    }
+    if (workoutExpanded) {
+      setWorkoutMinimized(true);
+      return true;
+    }
+    if (activeTab !== "today") {
+      setActiveTab("today");
+      return true;
+    }
+    return false;
+  };
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    window.history.replaceState({ lockinBase: true }, "");
+    window.history.pushState({ lockinGuard: true }, "");
+    const onPopState = () => {
+      const handled = backHandlerRef.current();
+      if (handled) {
+        window.history.pushState({ lockinGuard: true }, "");
+      }
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if ((hasOverlayOpen || workoutExpanded || activeTab !== "today") && !window.history.state?.lockinGuard) {
+      window.history.pushState({ lockinGuard: true }, "");
+    }
+  }, [hasOverlayOpen, workoutExpanded, activeTab]);
+
   const reevalStatus = useMemo(
     () =>
       evaluateMonthlyReeval({
@@ -618,19 +727,8 @@ export function AppShell() {
     return (
       <main className="min-h-screen flex flex-col items-center justify-center bg-[var(--bg)] text-[var(--ink)] px-6">
         <div className="flex flex-col items-center gap-5">
-          <div className="w-14 h-14 rounded-[18px] bg-[var(--surface)] border border-[var(--border)] flex items-center justify-center">
-            <svg
-              width="28"
-              height="28"
-              viewBox="0 0 44 44"
-              fill="none"
-              aria-label="LOCKIN"
-              className="text-[var(--ink)]"
-            >
-              <rect x="6" y="13" width="6" height="18" rx="2" fill="currentColor" />
-              <rect x="32" y="13" width="6" height="18" rx="2" fill="currentColor" />
-              <rect x="12" y="19" width="20" height="6" rx="2" fill="currentColor" />
-            </svg>
+          <div className="w-16 h-16 rounded-[20px] bg-[var(--surface)] border border-[var(--border)] flex items-center justify-center shadow-[0_12px_32px_-12px_rgba(0,0,0,0.65)]">
+            <LockinLogo size={38} className="text-[var(--ink)]" />
           </div>
           <div className="text-xs font-semibold tracking-[0.32em] uppercase text-[var(--ink-2)]">LOCKIN</div>
           <div className="w-28 h-[3px] bg-[var(--surface-2)] rounded-full overflow-hidden">
@@ -1094,10 +1192,10 @@ export function AppShell() {
       const dup = isEditing
         ? null
         : findRecentDuplicateMeal(mealLogs, {
-            total_kcal: clamped.total_kcal,
-            protein_g: clamped.protein_g,
-            title: payload.draft.title,
-          });
+          total_kcal: clamped.total_kcal,
+          protein_g: clamped.protein_g,
+          title: payload.draft.title,
+        });
 
       if (isEditing) {
         const oldItems = await db.meal_items
@@ -1375,33 +1473,33 @@ export function AppShell() {
     const draftItems: AiMealItem[] =
       rows.length > 0
         ? rows.map((r) => ({
-            name: r.name,
-            grams: r.grams,
-            unit_label: r.unit_label || `${Math.round(r.grams)}g`,
-            kcal: r.kcal,
-            protein_g: r.protein_g,
-            carbs_g: r.carbs_g,
-            fat_g: r.fat_g,
-            fiber_g: r.fiber_g ?? 0,
-            confidence: r.confidence ?? "medium",
-            prep_state: r.prep_state ?? "cooked",
-            is_hidden_calorie: r.is_hidden_calorie,
-          }))
+          name: r.name,
+          grams: r.grams,
+          unit_label: r.unit_label || `${Math.round(r.grams)}g`,
+          kcal: r.kcal,
+          protein_g: r.protein_g,
+          carbs_g: r.carbs_g,
+          fat_g: r.fat_g,
+          fiber_g: r.fiber_g ?? 0,
+          confidence: r.confidence ?? "medium",
+          prep_state: r.prep_state ?? "cooked",
+          is_hidden_calorie: r.is_hidden_calorie,
+        }))
         : [
-            {
-              name: meal.title,
-              grams: 100,
-              unit_label: "1 serving",
-              kcal: meal.total_kcal,
-              protein_g: meal.protein_g,
-              carbs_g: meal.carbs_g,
-              fat_g: meal.fat_g,
-              fiber_g: meal.fiber_g ?? 0,
-              confidence: meal.ai_confidence ?? "medium",
-              prep_state: "cooked",
-              is_hidden_calorie: false,
-            },
-          ];
+          {
+            name: meal.title,
+            grams: 100,
+            unit_label: "1 serving",
+            kcal: meal.total_kcal,
+            protein_g: meal.protein_g,
+            carbs_g: meal.carbs_g,
+            fat_g: meal.fat_g,
+            fiber_g: meal.fiber_g ?? 0,
+            confidence: meal.ai_confidence ?? "medium",
+            prep_state: "cooked",
+            is_hidden_calorie: false,
+          },
+        ];
     setMealDraft({
       title: meal.title,
       meal_slot: meal.meal_slot,
@@ -1428,8 +1526,8 @@ export function AppShell() {
       db.workout_sessions.update(sess.id, { deleted_at: now, sync_status: "pending", updated_at: now }),
       sessSets.length > 0
         ? db.workout_sets.bulkPut(
-            sessSets.map((s) => ({ ...s, deleted_at: now, sync_status: "pending" as const, updated_at: now }))
-          )
+          sessSets.map((s) => ({ ...s, deleted_at: now, sync_status: "pending" as const, updated_at: now }))
+        )
         : Promise.resolve(),
     ]);
     const setIds = sessSets.map((s) => s.id);
@@ -1548,6 +1646,7 @@ export function AppShell() {
           onUpdateSteps={(d, s) => void handleUpdateSteps(d, s)}
           onAddActivity={handleAddActivity}
           onDeleteActivity={handleDeleteActivity}
+          onStatusMessage={showToast}
           onStartWorkoutPicker={() => {
             if (activeSession) setWorkoutMinimized(false);
             else setDayPickerOpen(true);
@@ -1835,6 +1934,13 @@ export function AppShell() {
       {installModalEl}
 
       {/* Non-intrusive toast */}
+      <BadgeUnlockModal
+        badge={badgeQueue[0] ?? null}
+        remainingCount={Math.max(0, badgeQueue.length - 1)}
+        onClose={() => setBadgeQueue((q) => q.slice(1))}
+        onStatusMessage={showToast}
+      />
+
       {undoBanner && (
         <div
           className="fixed inset-x-4 z-50 flex justify-center"

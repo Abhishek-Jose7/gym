@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { estimateActivityKcal, estimateStepsKcal, getDailyStepGoal } from "@/lib/activity";
+import { estimateActivityKcal, estimateDistanceKcal, estimateStepsKcal, getDailyStepGoal } from "@/lib/activity";
 import { computeAllBadges } from "@/lib/badges";
 import { createDefaultProfile } from "@/lib/defaults";
 import { buildExerciseInsight } from "@/lib/progression";
@@ -526,6 +526,9 @@ describe("Badges, Monthly Re-evaluation & Gentle Reminders", () => {
     expect(getDailyStepGoal("cut")).toBe(10_000);
     expect(getDailyStepGoal("recomp")).toBe(8_000);
     expect(estimateStepsKcal(10_000, 75)).toBe(413);
+    expect(estimateDistanceKcal("steps", 5, 75)).toBe(270);
+    expect(estimateDistanceKcal("walk", 5, 75)).toBe(270);
+    expect(estimateDistanceKcal("run", 5, 75)).toBe(386);
     expect(estimateActivityKcal("trek", 90, 75)).toBe(675);
     expect(estimateActivityKcal("trek", 90, 90)).toBeGreaterThan(estimateActivityKcal("trek", 90, 75));
   });

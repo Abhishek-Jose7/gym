@@ -26,20 +26,30 @@ export async function consumeUserDailyCap(
   resetDate.setUTCDate(resetDate.getUTCDate() + 1);
   const resetAtIso = resetDate.toISOString();
 
-  const res = await db
+  const row = await db
     .prepare(
       `INSERT INTO user_daily_usage (user_id, logical_date, bucket, count, updated_at_ms)
        VALUES (?1, ?2, ?3, 1, ?4)
        ON CONFLICT(user_id, logical_date, bucket) DO UPDATE SET
          count = count + 1,
          updated_at_ms = excluded.updated_at_ms
-       WHERE user_daily_usage.count < ?5`
+       WHERE user_daily_usage.count < ?5
+       RETURNING count`
     )
     .bind(userId, dateKey, bucket, nowMs, limit)
-    .run();
+    .first<{ count: number }>();
 
-  const changes = res.meta?.changes ?? 0;
-  const row = await db
+  if (row) {
+    return {
+      allowed: true,
+      used: row.count,
+      limit,
+      resetAtIso,
+    };
+  }
+
+  // Only read on rejection (keeps happy-path AI calls at 1 D1 query instead of 2)
+  const existing = await db
     .prepare(
       `SELECT count FROM user_daily_usage
        WHERE user_id = ?1 AND logical_date = ?2 AND bucket = ?3`
@@ -47,10 +57,9 @@ export async function consumeUserDailyCap(
     .bind(userId, dateKey, bucket)
     .first<{ count: number }>();
 
-  const used = row?.count ?? (changes > 0 ? 1 : limit);
   return {
-    allowed: changes > 0,
-    used,
+    allowed: false,
+    used: existing?.count ?? limit,
     limit,
     resetAtIso,
   };

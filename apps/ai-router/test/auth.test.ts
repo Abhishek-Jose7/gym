@@ -1,5 +1,6 @@
+import { createLocalJWKSet, exportJWK, SignJWT } from "jose";
 import { describe, expect, it, vi } from "vitest";
-import { loginUserInD1, registerUserInD1, verifyAuth } from "../src/auth";
+import { loginOrRegisterGoogleUserInD1, loginUserInD1, registerUserInD1, verifyAuth } from "../src/auth";
 import type { Env } from "../src/env";
 
 function createUsersD1() {
@@ -120,5 +121,55 @@ describe("Standalone Cloudflare D1 Auth (Zero Emails, Zero Supabase)", () => {
     );
     expect(res.ok).toBe(true);
     if (res.ok) expect(res.mode).toBe("dev_bypass");
+  });
+
+  it("verifies Google ID tokens via JWKS, creates/reuses account, and blocks password login on Google-only accounts", async () => {
+    const env = { ...makeEnv(), GOOGLE_CLIENT_ID: "test-client.apps.googleusercontent.com" };
+    const pair = (await crypto.subtle.generateKey(
+      { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
+      true,
+      ["sign", "verify"]
+    )) as CryptoKeyPair;
+    const pubJwk = await exportJWK(pair.publicKey);
+    pubJwk.kid = "g-test-1";
+    pubJwk.alg = "RS256";
+    const localJwks = createLocalJWKSet({ keys: [pubJwk] });
+
+    const signGoogleToken = (claims: Record<string, unknown>, aud = env.GOOGLE_CLIENT_ID!) =>
+      new SignJWT(claims)
+        .setProtectedHeader({ alg: "RS256", kid: "g-test-1" })
+        .setIssuer("https://accounts.google.com")
+        .setAudience(aud)
+        .setSubject("google-sub-123")
+        .setIssuedAt()
+        .setExpirationTime("1h")
+        .sign(pair.privateKey);
+
+    const validToken = await signGoogleToken({ email: "Abhi@gmail.com", email_verified: true });
+    const first = await loginOrRegisterGoogleUserInD1(env, validToken, localJwks);
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    expect(first.isNewUser).toBe(true);
+    expect(first.user.username).toBe("abhi@gmail.com");
+
+    // Returning login reuses exact same user ID
+    const second = await loginOrRegisterGoogleUserInD1(env, validToken, localJwks);
+    expect(second.ok).toBe(true);
+    if (second.ok) {
+      expect(second.isNewUser).toBe(false);
+      expect(second.user.id).toBe(first.user.id);
+    }
+
+    // Password form must NOT throw or bypass Google-only account
+    const pwAttempt = await loginUserInD1(env, "abhi@gmail.com", "AnyPassword123!");
+    expect(pwAttempt.ok).toBe(false);
+    if (!pwAttempt.ok) expect(pwAttempt.status).toBe(401);
+
+    // Rejects wrong audience and unverified email
+    const badAud = await signGoogleToken({ email: "x@gmail.com", email_verified: true }, "wrong-client.apps.googleusercontent.com");
+    expect((await loginOrRegisterGoogleUserInD1(env, badAud, localJwks)).ok).toBe(false);
+
+    const unverified = await signGoogleToken({ email: "x@gmail.com", email_verified: false });
+    expect((await loginOrRegisterGoogleUserInD1(env, unverified, localJwks)).ok).toBe(false);
   });
 });
