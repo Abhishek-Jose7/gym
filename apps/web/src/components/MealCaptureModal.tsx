@@ -220,7 +220,10 @@ export function MealCaptureModal({
       onClose();
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : "";
-      const needsAuth = /MISSING_BEARER_TOKEN|INVALID_TOKEN|UNAUTHORIZED/i.test(errMsg);
+      const needsAuth = /MISSING_BEARER_TOKEN|INVALID_TOKEN|INVALID_JWT|JWT_EXPIRED|UNAUTHORIZED/i.test(errMsg);
+      const isOffline = errMsg === "OFFLINE" || (typeof navigator !== "undefined" && !navigator.onLine);
+      const isTimeout = err instanceof Error && (err.name === "AbortError" || /timeout|abort/i.test(errMsg));
+      const isCap = /429|daily.*cap/i.test(errMsg);
       const blobKey = `meal-thumb-${uuidv7()}`;
       const now = new Date().toISOString();
       await Promise.all([
@@ -255,8 +258,14 @@ export function MealCaptureModal({
       ]);
       onPendingSaved(
         needsAuth
-          ? "Saved locally — sign in from Settings, then tap Retry on Today."
-          : "Saved locally — tap Retry on Today once you're back online."
+          ? "Saved locally — sign in again from Settings, then tap Retry on Today."
+          : isOffline
+            ? "You're offline — photo saved locally. Tap Retry on Today when back online."
+            : isCap
+              ? `Saved locally — ${errMsg}`
+              : isTimeout
+                ? "Scan took too long — photo saved locally. Tap Retry on Today."
+                : `Saved locally — couldn't analyze right now (${errMsg || "server busy"}). Tap Retry on Today.`
       );
       setPreviewUrl(null);
       setCompressed(null);

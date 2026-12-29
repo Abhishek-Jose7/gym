@@ -741,6 +741,151 @@ export function recalculateBiryaniRatio(
   };
 }
 
+export type DalThicknessId = "watery" | "homestyle" | "thick";
+
+export const DAL_THICKNESS_PRESETS: ReadonlyArray<{
+  id: DalThicknessId;
+  label: string;
+  desc: string;
+  kcal: number;
+  p: number;
+  c: number;
+  f: number;
+  fib: number;
+  tadkaG: number;
+}> = [
+  { id: "watery", label: "Light / watery", desc: "Thin broth, minimal tadka", kcal: 68, p: 3.4, c: 10.2, f: 1.4, fib: 2.2, tadkaG: 1.0 },
+  { id: "homestyle", label: "Homestyle", desc: "Everyday bowl consistency", kcal: 104, p: 5.8, c: 14.5, f: 2.6, fib: 3.6, tadkaG: 2.0 },
+  { id: "thick", label: "Thick / tadka", desc: "Dense lentils + richer ghee tadka", kcal: 148, p: 7.4, c: 18.4, f: 5.0, fib: 4.8, tadkaG: 4.0 },
+];
+
+export function detectDalDish(name: string): { isMakhani: boolean } | null {
+  const n = name.toLowerCase();
+  if (/\bbiryani\b|\bdal\s+vada\b|\bdal\s+khichdi\b|\bkhichdi\b/.test(n)) return null;
+  if (!/\b(dal|daal|dahl|sambar|rasam|lentil)\b/.test(n)) return null;
+  return { isMakhani: /\bmakhani|bukhara\b/.test(n) };
+}
+
+export function recalculateDalThickness(item: AiMealItem, thickness: DalThicknessId): AiMealItem {
+  const dal = detectDalDish(item.name);
+  if (!dal) return item;
+  const preset = DAL_THICKNESS_PRESETS.find((p) => p.id === thickness) ?? DAL_THICKNESS_PRESETS[1];
+  const safeG = Math.max(0, Math.round(item.grams * 10) / 10);
+  const ratio = safeG / 100;
+  // Dal makhani carries extra cream/butter fat compared with yellow tadka dal
+  const extraFat100 = dal.isMakhani ? 4.2 : 0;
+  const fat100 = preset.f + extraFat100;
+  const kcal100 = preset.kcal + extraFat100 * 9;
+  const oilG = Math.round((preset.tadkaG + (dal.isMakhani ? 3.5 : 0)) * ratio * 10) / 10;
+
+  return {
+    ...item,
+    preparation: dal.isMakhani ? "slow_cooked_gravy" : "tempered_tadka",
+    oil_accounting: "included_in_macros",
+    oil_included_in_reference: true,
+    kcal: Math.round(kcal100 * ratio),
+    protein_g: Math.round(preset.p * ratio * 10) / 10,
+    carbs_g: Math.round(preset.c * ratio * 10) / 10,
+    fat_g: Math.round(fat100 * ratio * 10) / 10,
+    fiber_g: Math.round(preset.fib * ratio * 10) / 10,
+    embedded_oil_grams: oilG,
+    extra_oil_grams: 0,
+    oil_estimated_grams: oilG,
+    source_reference: `${dal.isMakhani ? "Dal makhani" : "Dal"} · ${preset.label.toLowerCase()}`,
+    assumptions: [`Dal consistency set to ${preset.label.toLowerCase()} (${preset.desc.toLowerCase()})`],
+  };
+}
+
+export interface CurryProteinVariant {
+  shortLabel: string;
+  pieceName: string;
+  kcal: number;
+  p: number;
+  c: number;
+  f: number;
+  fib: number;
+  gravyKcal: number;
+  gravyP: number;
+  gravyC: number;
+  gravyF: number;
+  gravyOilPer100: number;
+}
+
+export const CURRY_BALANCE_PRESETS = [
+  { id: "gravy", label: "Mostly gravy", share: 0.22 },
+  { id: "balanced", label: "Balanced", share: 0.38 },
+  { id: "extra", label: "Extra", share: 0.56 },
+] as const;
+
+export function detectCurryDish(name: string): CurryProteinVariant | null {
+  const n = name.toLowerCase();
+  if (/\bbiryani\b|\bpulao\b|\bkhichdi\b|\bfried\b|\btandoori\b/.test(n)) return null;
+  if (!/\b(curry|gravy|masala|korma|kadai|kadhai|makhani|butter chicken|rogan josh|nihari|chole|chana|rajma|palak paneer|paneer butter|egg curry|fish curry)\b/.test(n)) {
+    return null;
+  }
+  if (/\bmakhani\b/.test(n) && /\b(dal|daal)\b/.test(n)) return null;
+
+  if (/\b(mutton|lamb|goat|gosht|rogan josh|nihari)\b/.test(n)) {
+    return { shortLabel: "mutton", pieceName: "Cooked mutton pieces", kcal: 248, p: 26, c: 0, f: 16, fib: 0, gravyKcal: 105, gravyP: 2.0, gravyC: 8.5, gravyF: 7.0, gravyOilPer100: 5.5 };
+  }
+  if (/\b(chicken|murgh)\b/.test(n)) {
+    return { shortLabel: "chicken", pieceName: "Cooked chicken pieces", kcal: 175, p: 28, c: 0, f: 6.5, fib: 0, gravyKcal: /\bbutter|makhani|korma\b/.test(n) ? 132 : 95, gravyP: 2.2, gravyC: 8.0, gravyF: /\bbutter|makhani|korma\b/.test(n) ? 9.8 : 6.0, gravyOilPer100: /\bbutter|makhani|korma\b/.test(n) ? 7.5 : 4.8 };
+  }
+  if (/\bpaneer\b/.test(n)) {
+    return { shortLabel: "paneer", pieceName: "Paneer cubes", kcal: 265, p: 18.3, c: 1.2, f: 20.8, fib: 0, gravyKcal: /\bpalak\b/.test(n) ? 78 : 112, gravyP: 2.6, gravyC: 7.5, gravyF: /\bpalak\b/.test(n) ? 4.2 : 7.8, gravyOilPer100: 5.0 };
+  }
+  if (/\b(prawn|shrimp|fish)\b/.test(n)) {
+    return { shortLabel: /\bprawn|shrimp\b/.test(n) ? "prawns" : "fish", pieceName: "Fish / prawn pieces", kcal: 126, p: 22.5, c: 0, f: 3.8, fib: 0, gravyKcal: 92, gravyP: 1.8, gravyC: 7.5, gravyF: 6.0, gravyOilPer100: 4.5 };
+  }
+  if (/\b(egg|anda)\b/.test(n)) {
+    return { shortLabel: "egg", pieceName: "Boiled egg", kcal: 155, p: 12.6, c: 1.1, f: 10.6, fib: 0, gravyKcal: 95, gravyP: 2.0, gravyC: 8.0, gravyF: 6.0, gravyOilPer100: 4.5 };
+  }
+  if (/\b(chole|chana)\b/.test(n)) {
+    return { shortLabel: "chickpeas", pieceName: "Boiled chickpeas", kcal: 164, p: 8.9, c: 27.4, f: 2.6, fib: 7.6, gravyKcal: 92, gravyP: 1.8, gravyC: 9.0, gravyF: 5.2, gravyOilPer100: 4.2 };
+  }
+  if (/\brajma\b/.test(n)) {
+    return { shortLabel: "beans", pieceName: "Boiled rajma", kcal: 127, p: 8.7, c: 22.8, f: 0.5, fib: 6.4, gravyKcal: 90, gravyP: 1.8, gravyC: 8.5, gravyF: 5.0, gravyOilPer100: 4.0 };
+  }
+  return null;
+}
+
+export function recalculateCurryRatio(item: AiMealItem, pieceShareInput: number): AiMealItem {
+  const variant = detectCurryDish(item.name);
+  if (!variant) return item;
+  const safeG = Math.max(0, Math.round(item.grams * 10) / 10);
+  const ratio = safeG / 100;
+  const pieceShare = Math.max(0.15, Math.min(0.7, pieceShareInput));
+  const gravyShare = 1 - pieceShare;
+
+  const kcal100 = pieceShare * variant.kcal + gravyShare * variant.gravyKcal;
+  const p100 = pieceShare * variant.p + gravyShare * variant.gravyP;
+  const c100 = pieceShare * variant.c + gravyShare * variant.gravyC;
+  const f100 = pieceShare * variant.f + gravyShare * variant.gravyF;
+  const fib100 = pieceShare * variant.fib + gravyShare * 1.4;
+  const oilG = Math.round(variant.gravyOilPer100 * gravyShare * ratio * 10) / 10;
+
+  return {
+    ...item,
+    meat_to_rice_ratio: pieceShare,
+    preparation: "slow_cooked_gravy",
+    oil_accounting: "included_in_macros",
+    oil_included_in_reference: true,
+    kcal: Math.round(kcal100 * ratio),
+    protein_g: Math.round(p100 * ratio * 10) / 10,
+    carbs_g: Math.round(c100 * ratio * 10) / 10,
+    fat_g: Math.round(f100 * ratio * 10) / 10,
+    fiber_g: Math.round(fib100 * ratio * 10) / 10,
+    embedded_oil_grams: oilG,
+    extra_oil_grams: 0,
+    oil_estimated_grams: oilG,
+    decomposition: [
+      { ingredient: variant.pieceName, grams: Math.round(safeG * pieceShare), share_pct: Math.round(pieceShare * 100) },
+      { ingredient: "Masala / gravy", grams: Math.round(safeG * gravyShare), share_pct: Math.round(gravyShare * 100) },
+    ],
+    source_reference: `Curry mix (${Math.round(pieceShare * 100)}% ${variant.shortLabel} · ${Math.round(gravyShare * 100)}% gravy)`,
+  };
+}
+
 /**
  * Recomputes a single food item when its preparation method or per-item oil grams changes.
  * Uses matched cooked-food references when available so switching e.g. fried fish -> grilled fish

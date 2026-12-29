@@ -52,9 +52,63 @@ export function parseAndValidateJson<T>(raw: string, schema: z.ZodType<T>): T {
   return result.data;
 }
 
-export const ConfidenceSchema = z.enum(["high", "medium", "low"]);
+export const ConfidenceSchema = z.preprocess(
+  (v) => (typeof v === "string" ? v.trim().toLowerCase() : v),
+  z.enum(["high", "medium", "low"])
+);
 
-export const PreparationMethodSchema = z.enum([
+function optString(maxLen: number, fallback = "") {
+  return z.preprocess((v) => {
+    if (v === null || v === undefined) return fallback;
+    const s = typeof v === "string" ? v : String(v);
+    return s.trim().slice(0, maxLen);
+  }, z.string().max(maxLen));
+}
+
+function optNumber(min: number, max: number) {
+  return z.preprocess((v) => {
+    if (v === null || v === undefined || v === "") return undefined;
+    const n = typeof v === "number" ? v : Number(v);
+    if (!Number.isFinite(n)) return undefined;
+    return Math.min(max, Math.max(min, n));
+  }, z.number().min(min).max(max).optional());
+}
+
+function clampedNumber(min: number, max: number, fallback = 0) {
+  return z.preprocess((v) => {
+    if (v === null || v === undefined || v === "") return fallback;
+    const n = typeof v === "number" ? v : Number(v);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.min(max, Math.max(min, n));
+  }, z.number().min(min).max(max));
+}
+
+const PREP_ALIASES: Record<string, string> = {
+  fried: "pan_fried",
+  shallow_fried: "pan_fried",
+  shallow_fry: "pan_fried",
+  pan_fry: "pan_fried",
+  stir_fried: "pan_fried",
+  sauteed: "pan_fried",
+  sautéed: "pan_fried",
+  deep_fry: "deep_fried",
+  air_fry: "air_fried",
+  dum: "dum_cooked",
+  tadka: "tempered_tadka",
+  tempered: "tempered_tadka",
+  gravy: "slow_cooked_gravy",
+  simmered: "slow_cooked_gravy",
+  curry: "slow_cooked_gravy",
+  pressure_cooked: "boiled",
+  pan_seared: "pan_fried",
+  toasted: "baked",
+};
+
+export const PreparationMethodSchema = z.preprocess((v) => {
+  if (typeof v !== "string") return "unknown";
+  const key = v.trim().toLowerCase().replace(/[\s-]+/g, "_");
+  return PREP_ALIASES[key] ?? key;
+}, z.enum([
   "air_fried",
   "deep_fried",
   "pan_fried",
@@ -71,9 +125,29 @@ export const PreparationMethodSchema = z.enum([
   "raw",
   "cooked",
   "unknown",
-]);
+]).catch("unknown"));
 
-export const OilTypeSchema = z.enum([
+const OIL_ALIASES: Record<string, string> = {
+  ghee: "ghee_layered",
+  butter: "pan_seared",
+  frying_oil: "absorbed_frying",
+  deep_fry_oil: "absorbed_frying",
+  curry_oil: "gravy_oil",
+  olive_oil: "pan_seared",
+  cooking_oil: "unknown",
+  vegetable_oil: "unknown",
+  seed_oil: "unknown",
+  mustard_oil: "tadka",
+  coconut_oil: "unknown",
+  zero: "none",
+  no_oil: "none",
+};
+
+export const OilTypeSchema = z.preprocess((v) => {
+  if (typeof v !== "string") return "unknown";
+  const key = v.trim().toLowerCase().replace(/[\s-]+/g, "_");
+  return OIL_ALIASES[key] ?? key;
+}, z.enum([
   "none",
   "tadka",
   "ghee_layered",
@@ -84,73 +158,122 @@ export const OilTypeSchema = z.enum([
   "gravy_oil",
   "marinade_brush",
   "unknown",
-]);
+]).catch("unknown"));
 
 export const SourceViewSchema = z.enum(["view_1", "view_2"]);
 
 export const DecompositionPartSchema = z.object({
-  ingredient: z.string().min(1).max(80),
-  grams: z.number().min(0).max(5000),
-  share_pct: z.number().min(0).max(100),
+  ingredient: optString(80, "Ingredient"),
+  grams: clampedNumber(0, 5000, 0),
+  share_pct: clampedNumber(0, 100, 0),
 });
 
 export const MealItemOutputSchema = z.object({
-  name: z.string().min(1).max(120),
-  grams: z.number().min(0).max(5000),
-  weight_range_min_g: z.number().min(0).max(5000).optional(),
-  weight_range_max_g: z.number().min(0).max(5000).optional(),
-  unit_label: z.string().max(48).optional().default(""),
-  prep_state: z.enum(["cooked", "raw", "dry", "ready"]).optional().default("cooked"),
+  name: z.preprocess(
+    (v) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 120) : "Food item"),
+    z.string().min(1).max(120)
+  ),
+  grams: clampedNumber(0, 5000, 0),
+  weight_range_min_g: optNumber(0, 5000),
+  weight_range_max_g: optNumber(0, 5000),
+  unit_label: optString(48, ""),
+  prep_state: z
+    .preprocess((v) => (typeof v === "string" ? v.trim().toLowerCase() : "cooked"), z.enum(["cooked", "raw", "dry", "ready"]).catch("cooked"))
+    .optional()
+    .default("cooked"),
   preparation: PreparationMethodSchema.optional().default("unknown"),
-  preparation_confidence: ConfidenceSchema.optional().default("low"),
-  source_origin: z.enum(["homemade", "restaurant", "packaged", "unknown"]).optional().default("unknown"),
-  oil_added: z.enum(["yes", "no", "unknown"]).optional().default("unknown"),
+  preparation_confidence: ConfidenceSchema.catch("low").optional().default("low"),
+  source_origin: z
+    .preprocess((v) => (typeof v === "string" ? v.trim().toLowerCase() : "unknown"), z.enum(["homemade", "restaurant", "packaged", "unknown"]).catch("unknown"))
+    .optional()
+    .default("unknown"),
+  oil_added: z
+    .preprocess((v) => (typeof v === "string" ? v.trim().toLowerCase() : "unknown"), z.enum(["yes", "no", "unknown"]).catch("unknown"))
+    .optional()
+    .default("unknown"),
   oil_type: OilTypeSchema.optional().default("unknown"),
-  oil_estimated_grams: z.number().min(0).max(200).nullable().optional().default(null),
-  embedded_oil_grams: z.number().min(0).max(200).optional(),
-  extra_oil_grams: z.number().min(0).max(200).optional(),
-  oil_included_in_reference: z.boolean().optional().default(false),
+  oil_estimated_grams: z.preprocess((v) => {
+    if (v === null || v === undefined || v === "") return null;
+    const n = typeof v === "number" ? v : Number(v);
+    if (!Number.isFinite(n)) return null;
+    return Math.min(200, Math.max(0, n));
+  }, z.number().min(0).max(200).nullable().optional().default(null)),
+  embedded_oil_grams: optNumber(0, 200),
+  extra_oil_grams: optNumber(0, 200),
+  oil_included_in_reference: z.preprocess((v) => (typeof v === "boolean" ? v : false), z.boolean()).optional().default(false),
   oil_accounting: z
-    .enum(["included_in_macros", "added_separately", "not_applicable"])
-    .optional(),
-  natural_fat_g: z.number().min(0).max(500).optional(),
-  packaged_fat_g: z.number().min(0).max(500).optional(),
-  meat_to_rice_ratio: z.number().min(0).max(0.8).optional(),
-  decomposition: z.array(DecompositionPartSchema).max(6).optional(),
-  source_views: z.array(SourceViewSchema).max(2).optional(),
-  view_note: z.string().max(160).optional(),
-  is_fallback_match: z.boolean().optional(),
-  user_confirmed_weight: z.boolean().optional(),
-  source_reference: z.string().max(160).optional().default(""),
-  assumptions: z.array(z.string().max(180)).max(6).optional().default([]),
-  kcal: z.number().min(0).max(15000),
-  protein_g: z.number().min(0).max(1000),
-  carbs_g: z.number().min(0).max(2000),
-  fat_g: z.number().min(0).max(1000),
-  fiber_g: z.number().min(0).max(500).optional().default(0),
-  sugar_g: z.number().min(0).max(500).optional(),
-  saturated_fat_g: z.number().min(0).max(500).optional(),
-  confidence: ConfidenceSchema.optional().default("medium"),
-  is_hidden_calorie: z.boolean().optional().default(false),
+    .preprocess(
+      (v) => (typeof v === "string" ? v.trim().toLowerCase() : undefined),
+      z.enum(["included_in_macros", "added_separately", "not_applicable"]).catch("included_in_macros").optional()
+    ),
+  natural_fat_g: optNumber(0, 500),
+  packaged_fat_g: optNumber(0, 500),
+  meat_to_rice_ratio: optNumber(0, 0.8),
+  decomposition: z.preprocess(
+    (v) => (Array.isArray(v) ? v.slice(0, 6) : undefined),
+    z.array(DecompositionPartSchema).max(6).optional()
+  ),
+  source_views: z.preprocess((v) => {
+    if (!Array.isArray(v)) return undefined;
+    const norm = v
+      .map((item) => {
+        if (typeof item !== "string") return null;
+        const k = item.trim().toLowerCase();
+        if (k === "view_1" || k === "photo_1" || k === "angle_1" || k === "image_1") return "view_1";
+        if (k === "view_2" || k === "photo_2" || k === "angle_2" || k === "image_2") return "view_2";
+        return null;
+      })
+      .filter((x): x is "view_1" | "view_2" => x !== null);
+    return norm.length > 0 ? Array.from(new Set(norm)).slice(0, 2) : undefined;
+  }, z.array(SourceViewSchema).max(2).optional()),
+  view_note: z.preprocess((v) => (typeof v === "string" ? v.trim().slice(0, 160) : undefined), z.string().max(160).optional()),
+  is_fallback_match: z.preprocess((v) => (typeof v === "boolean" ? v : undefined), z.boolean().optional()),
+  user_confirmed_weight: z.preprocess((v) => (typeof v === "boolean" ? v : undefined), z.boolean().optional()),
+  source_reference: optString(160, ""),
+  assumptions: z.preprocess(
+    (v) => (Array.isArray(v) ? v.map((x) => String(x).trim().slice(0, 180)).filter(Boolean).slice(0, 6) : []),
+    z.array(z.string().max(180)).max(6).optional().default([])
+  ),
+  kcal: clampedNumber(0, 15000, 0),
+  protein_g: clampedNumber(0, 1000, 0),
+  carbs_g: clampedNumber(0, 2000, 0),
+  fat_g: clampedNumber(0, 1000, 0),
+  fiber_g: clampedNumber(0, 500, 0).optional().default(0),
+  sugar_g: optNumber(0, 500),
+  saturated_fat_g: optNumber(0, 500),
+  confidence: ConfidenceSchema.catch("medium").optional().default("medium"),
+  is_hidden_calorie: z.preprocess((v) => (typeof v === "boolean" ? v : false), z.boolean()).optional().default(false),
 });
 
 export const MealAnalysisOutputSchema = z.object({
-  is_food: z.boolean().default(true),
-  image_type: z.enum(["plate_photo", "nutrition_label", "order_screenshot"]).optional().default("plate_photo"),
-  detected_drink_container: z.boolean().optional().default(false),
-  error_reason: z.string().max(240).optional().default(""),
-  title: z.string().max(120).optional().default("Scanned Meal"),
-  overall_confidence: ConfidenceSchema.optional().default("medium"),
-  views_received: z.number().int().min(1).max(2).optional(),
-  is_same_plate: z.boolean().optional(),
-  same_plate_confidence: ConfidenceSchema.optional(),
-  view_reconciliation_note: z.string().max(240).optional(),
-  total_weight_g: z.number().min(0).max(10000).optional(),
-  total_weight_range_min_g: z.number().min(0).max(10000).optional(),
-  total_weight_range_max_g: z.number().min(0).max(10000).optional(),
-  requires_clarification: z.boolean().optional().default(false),
-  clarification_question: z.string().max(180).optional().default(""),
-  items: z.array(MealItemOutputSchema).max(40).default([]),
+  is_food: z.preprocess((v) => (typeof v === "boolean" ? v : true), z.boolean()).default(true),
+  image_type: z
+    .preprocess(
+      (v) => (typeof v === "string" ? v.trim().toLowerCase() : "plate_photo"),
+      z.enum(["plate_photo", "nutrition_label", "order_screenshot"]).catch("plate_photo")
+    )
+    .optional()
+    .default("plate_photo"),
+  detected_drink_container: z.preprocess((v) => (typeof v === "boolean" ? v : false), z.boolean()).optional().default(false),
+  error_reason: optString(240, ""),
+  title: optString(120, "Scanned Meal"),
+  overall_confidence: ConfidenceSchema.catch("medium").optional().default("medium"),
+  views_received: z.preprocess((v) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.min(2, Math.max(1, Math.round(n))) : undefined;
+  }, z.number().int().min(1).max(2).optional()),
+  is_same_plate: z.preprocess((v) => (typeof v === "boolean" ? v : undefined), z.boolean().optional()),
+  same_plate_confidence: ConfidenceSchema.catch("medium").optional(),
+  view_reconciliation_note: z.preprocess(
+    (v) => (typeof v === "string" ? v.trim().slice(0, 240) : undefined),
+    z.string().max(240).optional()
+  ),
+  total_weight_g: optNumber(0, 10000),
+  total_weight_range_min_g: optNumber(0, 10000),
+  total_weight_range_max_g: optNumber(0, 10000),
+  requires_clarification: z.preprocess((v) => (typeof v === "boolean" ? v : false), z.boolean()).optional().default(false),
+  clarification_question: optString(180, ""),
+  items: z.preprocess((v) => (Array.isArray(v) ? v.slice(0, 40) : []), z.array(MealItemOutputSchema).max(40).default([])),
 });
 
 export const MachineIdentifyOutputSchema = z.object({

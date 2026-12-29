@@ -184,9 +184,18 @@ export async function routeWithMultiModelFailover<T>(
           const latencyMs = Math.max(0, getNow() - t0);
           const message = err instanceof Error ? err.message : "UNKNOWN_ERROR";
           const isParseOrZod = /JSON|ZOD|EMPTY_/i.test(message);
+          if (isParseOrZod) {
+            await store.logAlert({
+              slotKey: modelSlot,
+              severity: "warn",
+              code: "PARSE_OR_ZOD_ERROR",
+              detail: `${options.endpoint ?? "unknown"}: ${message.slice(0, 260)}`,
+              createdAtMs: now,
+            });
+          }
           await store.setCooldown({
             slotKey: modelSlot,
-            untilMs: now + (isParseOrZod ? 20_000 : 30_000),
+            untilMs: now + (isParseOrZod ? 5_000 : 25_000),
             reason: isParseOrZod ? "PARSE_OR_ZOD_ERROR" : "TIMEOUT_OR_NETWORK",
           });
           attempts.push({

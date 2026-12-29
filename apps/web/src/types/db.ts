@@ -254,6 +254,17 @@ export interface MealItem {
   deleted_at: string | null;
 }
 
+export type ActivityKind = "walk" | "trek" | "run" | "cycle" | "sport" | "swim" | "yoga";
+
+export interface ActivityEntry {
+  id: string;
+  kind: ActivityKind;
+  label: string;
+  minutes: number;
+  distance_km?: number;
+  est_kcal?: number;
+}
+
 export interface BodyMetric {
   id: string;
   user_id: string;
@@ -262,6 +273,8 @@ export interface BodyMetric {
   ema_weight_kg: number | null;
   water_ml: number;
   creatine_taken: boolean;
+  steps?: number;
+  activity_log?: ActivityEntry[];
   sleep_hrs: number | null;
   waist_cm: number | null;
   chest_cm: number | null;

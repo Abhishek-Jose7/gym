@@ -44,6 +44,7 @@ import type { MuscleRecoveryStatus } from "@/lib/recovery";
 import { getGoalTargetRepMax } from "@/lib/training-goals";
 import { displayToKg, getExerciseLoggingHint, kgToDisplay } from "@/lib/units";
 import { uuidv7 } from "@/lib/uuid";
+import { BadgeArt } from "./BadgeArt";
 import { PlateCalculatorModal } from "./PlateCalculatorModal";
 import type { AiCoachLiveResponse } from "@/types/ai";
 import type {
@@ -66,6 +67,7 @@ interface ActiveWorkoutSheetProps {
   latestBodyWeightKg: number;
   allBadges?: BadgeStatus[];
   minimized: boolean;
+  isEditingPast?: boolean;
   onMinimize: () => void;
   onExpand: () => void;
   onFinished: (summary: { prs: number; completedSets: number; name: string }) => void;
@@ -115,6 +117,7 @@ export function ActiveWorkoutSheet({
   latestBodyWeightKg,
   allBadges,
   minimized,
+  isEditingPast,
   onMinimize,
   onExpand,
   onFinished,
@@ -882,7 +885,10 @@ export function ActiveWorkoutSheet({
   };
 
   const confirmFinish = async (customEndedAt?: string) => {
-    const endIso = customEndedAt ?? customEndIso ?? new Date().toISOString();
+    const endIso =
+      customEndedAt ??
+      customEndIso ??
+      (isEditingPast && session.ended_at ? session.ended_at : new Date().toISOString());
     const completed = sessionSets.filter((s) => !s.deleted_at && s.completed_at);
     const prs = completed.filter((s) => s.is_pr && !s.is_spotted).length;
     await db.workout_sessions.update(session.id, {
@@ -999,10 +1005,10 @@ export function ActiveWorkoutSheet({
 
         <button
           type="button"
-          onClick={() => void openFinishSummary()}
+          onClick={() => (isEditingPast ? void confirmFinish() : void openFinishSummary())}
           className="px-4 py-2 rounded-xl btn-electric text-xs font-bold select-none active:scale-95 transition"
         >
-          Finish
+          {isEditingPast ? "Done" : "Finish"}
         </button>
       </div>
 
@@ -2098,10 +2104,14 @@ export function ActiveWorkoutSheet({
                   Badges unlocked
                 </div>
                 {finishSummary.earnedBadges.map((b) => (
-                  <div key={b.id} className="flex items-center justify-between text-xs">
-                    <span className="font-semibold">{b.title}</span>
+                  <div key={b.id} className="flex items-center gap-2.5 text-xs">
+                    <BadgeArt badgeId={b.id} tier={b.tier} unlocked size={38} className="shrink-0" />
+                    <div className="min-w-0 flex-1">
+                      <div className="font-semibold truncate">{b.title}</div>
+                      <div className="text-[10px] text-[var(--ink-3)] truncate">{b.desc}</div>
+                    </div>
                     <span
-                      className="text-[10px] font-bold px-2 py-0.5 rounded-full"
+                      className="text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0"
                       style={{
                         color: BADGE_TIER_STYLES[b.tier].color,
                         backgroundColor: BADGE_TIER_STYLES[b.tier].bg,

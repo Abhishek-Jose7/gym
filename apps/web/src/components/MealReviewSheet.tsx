@@ -23,9 +23,15 @@ import {
 } from "@/lib/nutrition-engine";
 import {
   BIRYANI_BALANCE_PRESETS,
+  CURRY_BALANCE_PRESETS,
+  DAL_THICKNESS_PRESETS,
   detectBiryaniProtein,
+  detectCurryDish,
+  detectDalDish,
   getBiryaniShareBreakdown,
   recalculateBiryaniRatio,
+  recalculateCurryRatio,
+  recalculateDalThickness,
   recalculateItemForPreparation,
 } from "@/lib/nutrition-reference";
 import { ALL_MEAL_SLOTS } from "@/lib/reminders";
@@ -50,6 +56,9 @@ export interface MealDraft {
   thumbDataUrl?: string | null;
   logicalDate: string;
   editingStapleId?: string | null;
+  editingMealId?: string | null;
+  existingThumbKey?: string | null;
+  existingLoggedAt?: string | null;
 }
 
 interface MealReviewSheetProps {
@@ -69,6 +78,22 @@ const SHARED_OIL_OPTIONS: Array<{ mode: OilMode; grams: number; label: string }>
   { mode: "none", grams: 0, label: "None" },
   { mode: "home", grams: 5, label: "+5g (1 tsp)" },
   { mode: "restaurant", grams: 15, label: "+15g (1 tbsp)" },
+];
+
+const PLATE_FINISH_OPTIONS: Array<{ value: number; label: string }> = [
+  { value: 0.25, label: "¼" },
+  { value: 0.5, label: "½" },
+  { value: 0.75, label: "¾" },
+  { value: 1.0, label: "All" },
+  { value: 1.5, label: "1½×" },
+  { value: 2.0, label: "2×" },
+];
+
+const QUICK_CORRECTION_CHIPS = [
+  "Less oil / home-cooked",
+  "Restaurant / richer",
+  "Smaller bowl than it looks",
+  "Skipped the gravy / sauce",
 ];
 
 const ITEM_PREP_SELECT_OPTIONS: Array<{ id: PreparationMethod; label: string }> = [
@@ -415,7 +440,9 @@ export function MealReviewSheet({ draft, onCancel, onSave }: MealReviewSheetProp
       {/* Header */}
       <header className="px-4 pt-safe pb-3 border-b border-[var(--border)] max-w-lg w-full mx-auto flex items-center justify-between">
         <div>
-          <h2 className="text-base font-bold tracking-tight">Review meal</h2>
+          <h2 className="text-base font-bold tracking-tight">
+            {draft.editingMealId ? "Edit meal" : "Review meal"}
+          </h2>
           <p className="text-xs text-[var(--ink-3)]">{draft.logicalDate}</p>
         </div>
         <button
@@ -629,27 +656,50 @@ export function MealReviewSheet({ draft, onCancel, onSave }: MealReviewSheetProp
           </section>
         )}
 
-        {/* Quick AI correction bar */}
-        <section className="space-y-1.5">
+        {/* Elevated Post-Scan Comment / Correction Bar */}
+        <section className="rounded-[20px] ui-card p-3.5 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-[var(--ink)]">
+              Something look off? Comment to adjust
+            </span>
+          </div>
           <div className="flex gap-2">
             <input
               type="text"
               value={correctionText}
               onChange={(e) => setCorrectionText(e.target.value)}
-              placeholder='Fix an item, e.g. "that is fried fish, not sweet potato"'
-              className="flex-1 px-3.5 py-2.5 rounded-xl ui-input text-xs"
+              placeholder='e.g. "half bowl, fried fish not sweet potato, less oil"'
+              className="flex-1 px-3.5 py-2 rounded-xl ui-input text-xs"
             />
             <button
               type="button"
               disabled={correcting || !correctionText.trim()}
               onClick={() => void runCorrection(correctionText)}
-              className="px-4 py-2.5 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs font-semibold text-[var(--ink)] disabled:opacity-45"
+              className="px-4 py-2 rounded-xl btn-electric text-xs font-semibold disabled:opacity-45 shrink-0"
             >
-              {correcting ? "Updating…" : "Update"}
+              {correcting ? "Updating…" : "Apply"}
             </button>
           </div>
+          {!isNutritionLabel && (
+            <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+              {QUICK_CORRECTION_CHIPS.map((chip) => (
+                <button
+                  key={chip}
+                  type="button"
+                  disabled={correcting}
+                  onClick={() => {
+                    setCorrectionText(chip);
+                    void runCorrection(chip);
+                  }}
+                  className="shrink-0 px-2.5 py-1 rounded-full ui-subtle text-[10px] font-medium text-[var(--ink-2)] hover:text-[var(--ink)] disabled:opacity-45"
+                >
+                  {chip}
+                </button>
+              ))}
+            </div>
+          )}
           {correctionErr && (
-            <p className="text-[11px] text-[var(--amber)] flex items-center gap-1 px-1">
+            <p className="text-[11px] text-[var(--amber)] flex items-center gap-1 px-0.5">
               <AlertCircle className="w-3.5 h-3.5 shrink-0" /> {correctionErr}
             </p>
           )}
@@ -1056,6 +1106,88 @@ export function MealReviewSheet({ draft, onCancel, onSave }: MealReviewSheetProp
                             </div>
                           );
                         })()}
+                        {(() => {
+                          const dal = detectDalDish(item.name);
+                          if (!dal) return null;
+                          return (
+                            <div className="pt-2 space-y-1.5">
+                              <div className="text-[10px] font-medium text-[var(--ink-2)]">
+                                How thick is the dal?
+                              </div>
+                              <div className="grid grid-cols-3 gap-1 p-1 rounded-full bg-[var(--surface-2)]">
+                                {DAL_THICKNESS_PRESETS.map((preset) => {
+                                  const isActive = (item.source_reference ?? "")
+                                    .toLowerCase()
+                                    .includes(preset.label.toLowerCase());
+                                  return (
+                                    <button
+                                      key={preset.id}
+                                      type="button"
+                                      onClick={() =>
+                                        setItems((prev) =>
+                                          prev.map((it, i) =>
+                                            i === idx ? recalculateDalThickness(it, preset.id) : it
+                                          )
+                                        )
+                                      }
+                                      className={`py-1 px-1.5 rounded-full text-[10px] font-medium transition truncate ${
+                                        isActive
+                                          ? "bg-[var(--surface)] text-[var(--ink)] border border-[var(--border)]"
+                                          : "text-[var(--ink-3)]"
+                                      }`}
+                                    >
+                                      {preset.label}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          );
+                        })()}
+                        {(() => {
+                          const curry = detectCurryDish(item.name);
+                          if (!curry) return null;
+                          const curShare = item.meat_to_rice_ratio ?? 0.38;
+                          return (
+                            <div className="pt-2 space-y-1.5">
+                              <div className="text-[10px] font-medium text-[var(--ink-2)]">
+                                Gravy vs. {curry.shortLabel} in this bowl?
+                              </div>
+                              <div className="grid grid-cols-3 gap-1 p-1 rounded-full bg-[var(--surface-2)]">
+                                {CURRY_BALANCE_PRESETS.map((preset) => {
+                                  const isActive = Math.abs(curShare - preset.share) <= 0.04;
+                                  const label =
+                                    preset.id === "extra" ? `Extra ${curry.shortLabel}` : preset.label;
+                                  return (
+                                    <button
+                                      key={preset.id}
+                                      type="button"
+                                      onClick={() =>
+                                        setItems((prev) =>
+                                          prev.map((it, i) =>
+                                            i === idx ? recalculateCurryRatio(it, preset.share) : it
+                                          )
+                                        )
+                                      }
+                                      className={`py-1 px-1.5 rounded-full text-[10px] font-medium transition truncate ${
+                                        isActive
+                                          ? "bg-[var(--surface)] text-[var(--ink)] border border-[var(--border)]"
+                                          : "text-[var(--ink-3)]"
+                                      }`}
+                                    >
+                                      {label}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                              <div className="text-[10px] text-[var(--ink-3)] tabular-nums">
+                                Same bowl size — swaps gravy for {curry.shortLabel} (~
+                                {Math.round(curShare * 100)}% {curry.shortLabel} · ~
+                                {Math.round((1 - curShare) * 100)}% gravy)
+                              </div>
+                            </div>
+                          );
+                        })()}
                         {item.assumptions && item.assumptions.length > 0 && (
                           <div className="text-[var(--ink-3)]/85">{item.assumptions.join(" · ")}</div>
                         )}
@@ -1068,27 +1200,38 @@ export function MealReviewSheet({ draft, onCancel, onSave }: MealReviewSheetProp
           )}
         </section>
 
-        {/* Optional overall scaling & extra shared oil (separate from per-item oil) */}
+        {/* Plain-English leftover / seconds selector + extra shared oil */}
         <section className="rounded-[20px] ui-card p-4 space-y-4">
-          <div className="space-y-1.5">
+          <div className="space-y-2">
             <div className="flex items-center justify-between text-xs tabular-nums">
-              <span className="font-medium text-[var(--ink-2)]">Scale whole plate</span>
-              <span className="font-semibold text-[var(--ink)]">{multiplier.toFixed(2)}×</span>
+              <span className="font-medium text-[var(--ink-2)]">
+                How much of this plate did you eat?
+              </span>
+              {multiplier !== 1 && (
+                <span className="font-semibold text-[var(--accent)]">
+                  {totals.kcal} kcal
+                </span>
+              )}
             </div>
-            <input
-              type="range"
-              min={0.25}
-              max={2.0}
-              step={0.05}
-              value={multiplier}
-              onChange={(e) => setMultiplier(Number(e.target.value))}
-              className="w-full accent-[var(--ink)]"
-            />
-            <div className="flex justify-between text-[10px] text-[var(--ink-3)] tabular-nums">
-              <span>0.25×</span>
-              <span>1.0×</span>
-              <span>2.0×</span>
+            <div className="grid grid-cols-6 gap-1 p-1 rounded-full bg-[var(--surface-2)]">
+              {PLATE_FINISH_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => setMultiplier(opt.value)}
+                  className={`py-1.5 rounded-full text-xs font-semibold transition ${
+                    multiplier === opt.value
+                      ? "bg-[var(--surface)] text-[var(--ink)] border border-[var(--border)]"
+                      : "text-[var(--ink-3)]"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
             </div>
+            <p className="text-[10px] text-[var(--ink-3)]">
+              Only for leftovers or second helpings — if one item looks wrong, edit its grams above.
+            </p>
           </div>
 
           {!isNutritionLabel && (
@@ -1149,7 +1292,7 @@ export function MealReviewSheet({ draft, onCancel, onSave }: MealReviewSheetProp
           onClick={onCancel}
           className="px-4 py-3 rounded-full ui-card text-xs font-medium text-[var(--ink-2)] shrink-0"
         >
-          Discard
+          {draft.editingMealId ? "Cancel" : "Discard"}
         </button>
         <button
           type="button"
@@ -1157,7 +1300,9 @@ export function MealReviewSheet({ draft, onCancel, onSave }: MealReviewSheetProp
           onClick={handleConfirm}
           className="flex-1 py-3 rounded-full btn-electric text-sm font-semibold active:scale-[0.99] transition disabled:opacity-45"
         >
-          {saving ? "Saving…" : `Save (${totals.kcal} kcal · ${totals.p}g P)`}
+          {saving
+            ? "Saving…"
+            : `${draft.editingMealId ? "Update" : "Save"} (${totals.kcal} kcal · ${totals.p}g P)`}
         </button>
       </div>
     </div>

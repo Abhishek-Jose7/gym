@@ -10,8 +10,12 @@ import {
   ChevronRight,
   Droplets,
   Flame,
+  Footprints,
   Info,
   MessageSquare,
+  Minus,
+  Mountain,
+  Pencil,
   Play,
   Plus,
   RefreshCw,
@@ -24,6 +28,13 @@ import {
   Utensils,
   X,
 } from "lucide-react";
+import {
+  ACTIVITY_OPTIONS,
+  estimateActivityKcal,
+  estimateStepsKcal,
+  getActivityMeta,
+  getDailyStepGoal,
+} from "@/lib/activity";
 import type { BadgeStatus } from "@/lib/badges";
 import { addDays, parseLogicalDate } from "@/lib/date";
 import type { MuscleRecoveryStatus } from "@/lib/recovery";
@@ -36,6 +47,8 @@ import { CalendarModal } from "./CalendarModal";
 import { GoalFocusModal } from "./GoalFocusModal";
 import { SwUpdateBanner } from "./SwUpdateBanner";
 import type {
+  ActivityEntry,
+  ActivityKind,
   BodyMetric,
   Exercise,
   MealItem,
@@ -91,17 +104,23 @@ interface TodayTabProps {
   swUpdateReady: boolean;
   onReloadSw: () => void;
   onOpenSettings: () => void;
-  onAddWater: (date: string) => void;
+  onAddWater: (date: string, deltaMl?: number) => void;
   onToggleCreatine: (date: string) => void;
   onQuickWeighIn: (displayWeight: number, date: string) => void;
+  onUpdateSteps: (date: string, steps: number) => void;
+  onAddActivity: (date: string, entry: Omit<ActivityEntry, "id">) => Promise<void>;
+  onDeleteActivity: (date: string, entryId: string) => Promise<void>;
   onStartWorkoutPicker: () => void;
   onResumeWorkout: () => void;
   onOpenCapture: (mode: "photo" | "barcode" | "text" | "search" | "staples") => void;
   onOpenFillMacros: () => void;
   onRetryPendingMeal: (meal: MealLog) => Promise<void>;
   onDeleteMeal: (mealId: string) => Promise<void>;
+  onEditMeal: (meal: MealLog) => Promise<void>;
   onUpdateMealSlot: (meal: MealLog, nextSlot: MealSlot) => Promise<void>;
   onScaleMealFinished: (meal: MealLog, pct: 50 | 75 | 100) => Promise<void>;
+  onEditWorkout: (session: WorkoutSession) => void;
+  onDeleteWorkout: (session: WorkoutSession) => Promise<void>;
   onToggleFastingDay: (date: string) => Promise<void>;
   onToggleRestDay: (date: string) => Promise<void>;
   onRelogStaple: (staple: MealLog) => Promise<void>;
@@ -178,14 +197,20 @@ export function TodayTab({
   onAddWater,
   onToggleCreatine,
   onQuickWeighIn,
+  onUpdateSteps,
+  onAddActivity,
+  onDeleteActivity,
   onStartWorkoutPicker,
   onResumeWorkout,
   onOpenCapture,
   onOpenFillMacros,
   onRetryPendingMeal,
   onDeleteMeal,
+  onEditMeal,
   onUpdateMealSlot,
   onScaleMealFinished,
+  onEditWorkout,
+  onDeleteWorkout,
   onToggleFastingDay,
   onToggleRestDay,
   onRelogStaple,
@@ -222,6 +247,12 @@ export function TodayTab({
   const [fastingInfoOpen, setFastingInfoOpen] = useState(false);
   const [weighOpen, setWeighOpen] = useState(false);
   const [weighVal, setWeighVal] = useState("");
+  const [stepsEditOpen, setStepsEditOpen] = useState(false);
+  const [stepsInput, setStepsInput] = useState("");
+  const [activityOpen, setActivityOpen] = useState(false);
+  const [activityKind, setActivityKind] = useState<ActivityKind>("trek");
+  const [activityMin, setActivityMin] = useState("60");
+  const [activityKm, setActivityKm] = useState("");
   const [retryingId, setRetryingId] = useState<string | null>(null);
   const [expandedMealId, setExpandedMealId] = useState<string | null>(null);
 
@@ -307,11 +338,18 @@ export function TodayTab({
   const remainingKcal = Math.round(kcalTarget - totals.kcal);
   const isOver = remainingKcal < 0;
   const kcalRatio = Math.min(1, totals.kcal / kcalTarget);
-  const proteinLeftG = Math.round(profile.protein_g - totals.p);
-  const proteinRatio = Math.min(1, totals.p / Math.max(1, profile.protein_g));
+  const proteinTargetG = Math.max(1, Math.round(profile.protein_g));
+  const proteinEatenG = Math.round(totals.p);
+  const proteinLeftG = proteinTargetG - proteinEatenG;
+  const proteinRatio = Math.min(1, totals.p / proteinTargetG);
   const carbsRatio = Math.min(1, totals.c / Math.max(1, profile.carbs_g));
   const fatRatio = Math.min(1, totals.f / Math.max(1, profile.fat_g));
   const isIncompleteDay = totals.kcal > 0 && totals.kcal < kcalTarget * 0.6;
+  const stepGoal = getDailyStepGoal(profile.goal_type);
+  const stepsCount = Math.max(0, Math.round(selectedMetric?.steps ?? 0));
+  const stepsRatio = Math.min(1, stepsCount / stepGoal);
+  const stepsKcal = estimateStepsKcal(stepsCount, latestBodyWeightKg);
+  const activityLog = selectedMetric?.activity_log ?? [];
 
   const ringRatio = hideCalories ? proteinRatio : kcalRatio;
   const ringOffset = RING_CIRCUMFERENCE * (1 - ringRatio);
@@ -542,8 +580,8 @@ export function TodayTab({
 
             <MacroBar
               label="Protein"
-              value={totals.p}
-              target={profile.protein_g}
+              value={proteinEatenG}
+              target={proteinTargetG}
               ratio={proteinRatio}
               color="var(--accent)"
             />
@@ -569,39 +607,45 @@ export function TodayTab({
           </div>
         </div>
 
-        {/* Compact Nutrition Insights Strip: meal distribution + protein remaining */}
-        {!hideCalories && (
-          <div className="pt-3 border-t border-[var(--border)] space-y-2">
-            <div className="flex items-center justify-between text-[11px] tabular-nums">
-              <span className={proteinLeftG <= 0 ? "text-[var(--accent)] font-semibold" : "text-[var(--ink-2)]"}>
-                {proteinLeftG <= 0 ? "Protein goal hit" : `${proteinLeftG}g protein left today`}
-              </span>
-              {slotDistribution.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setNutritionModalOpen(true)}
-                  className="text-[var(--ink-3)] hover:text-[var(--ink)] font-medium"
-                >
-                  Meal split ›
-                </button>
-              )}
-            </div>
-            {slotDistribution.length > 0 && totals.kcal > 0 && (
-              <div className="h-1.5 w-full rounded-full bg-[var(--surface-2)] overflow-hidden flex">
-                {slotDistribution.map((sl) => (
-                  <div
-                    key={sl.slot}
-                    title={`${sl.slot.replace("_", " ")}: ${Math.round(sl.kcal)} kcal`}
-                    style={{
-                      width: `${Math.max(4, (sl.kcal / totals.kcal) * 100)}%`,
-                      backgroundColor: SLOT_COLORS[sl.slot] ?? "var(--ink-3)",
-                    }}
-                  />
-                ))}
-              </div>
+        {/* Compact Nutrition Insights Strip: protein remaining (always visible!) + meal split */}
+        <div className="pt-3 border-t border-[var(--border)] space-y-2">
+          <div className="flex items-center justify-between text-[11px] tabular-nums">
+            <span
+              className={
+                proteinLeftG <= 0 ? "text-[var(--accent)] font-semibold" : "text-[var(--ink-2)] font-medium"
+              }
+            >
+              {proteinLeftG > 0
+                ? `${proteinLeftG}g protein left${isToday ? " today" : ""}`
+                : proteinLeftG === 0
+                  ? "Protein goal hit"
+                  : `Protein goal hit (+${Math.abs(proteinLeftG)}g)`}
+            </span>
+            {!hideCalories && slotDistribution.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setNutritionModalOpen(true)}
+                className="text-[var(--ink-3)] hover:text-[var(--ink)] font-medium"
+              >
+                Meal split ›
+              </button>
             )}
           </div>
-        )}
+          {!hideCalories && slotDistribution.length > 0 && totals.kcal > 0 && (
+            <div className="h-1.5 w-full rounded-full bg-[var(--surface-2)] overflow-hidden flex">
+              {slotDistribution.map((sl) => (
+                <div
+                  key={sl.slot}
+                  title={`${sl.slot.replace("_", " ")}: ${Math.round(sl.kcal)} kcal`}
+                  style={{
+                    width: `${Math.max(4, (sl.kcal / totals.kcal) * 100)}%`,
+                    backgroundColor: SLOT_COLORS[sl.slot] ?? "var(--ink-3)",
+                  }}
+                />
+              ))}
+            </div>
+          )}
+        </div>
 
         {/* Inline Water Bar directly inside top card */}
         <div className="pt-3 border-t border-[var(--border)] flex items-center justify-between gap-3">
@@ -614,14 +658,25 @@ export function TodayTab({
               <div className="text-sm font-semibold text-[var(--ink)]">{waterLiters.toFixed(2)} L</div>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => onAddWater(selectedDate)}
-            className="px-3.5 py-2 rounded-full ui-subtle hover:bg-[var(--blue-bg)] text-xs font-semibold text-[var(--blue)] flex items-center gap-1 active:scale-95 transition"
-          >
-            <Plus className="w-3.5 h-3.5" strokeWidth={2.5} />
-            250 ml
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              disabled={(selectedMetric?.water_ml ?? 0) <= 0}
+              onClick={() => onAddWater(selectedDate, -250)}
+              aria-label="Remove 250 ml water"
+              className="w-8 h-8 rounded-full ui-subtle text-[var(--ink-2)] hover:text-[var(--ink)] flex items-center justify-center active:scale-95 transition disabled:opacity-35"
+            >
+              <Minus className="w-3.5 h-3.5" strokeWidth={2.5} />
+            </button>
+            <button
+              type="button"
+              onClick={() => onAddWater(selectedDate, 250)}
+              className="px-3.5 py-2 rounded-full ui-subtle hover:bg-[var(--blue-bg)] text-xs font-semibold text-[var(--blue)] flex items-center gap-1 active:scale-95 transition"
+            >
+              <Plus className="w-3.5 h-3.5" strokeWidth={2.5} />
+              250 ml
+            </button>
+          </div>
         </div>
 
         {/* Clearer Fasting / Low-calorie day explanation */}
@@ -721,14 +776,29 @@ export function TodayTab({
               >
                 <Play className="w-3 h-3 fill-current" /> Resume
               </button>
-            ) : isToday && selectedWorkouts.length === 0 ? (
-              <button
-                type="button"
-                onClick={onStartWorkoutPicker}
-                className="px-4 py-2 rounded-full btn-electric text-xs font-semibold"
-              >
-                Start
-              </button>
+            ) : selectedWorkouts.length === 0 ? (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void onToggleRestDay(selectedDate)}
+                  className={`px-3 py-2 rounded-full text-[11px] font-semibold transition ${
+                    selectedIsRest
+                      ? "bg-[var(--blue-bg)] text-[var(--blue)]"
+                      : "ui-subtle text-[var(--ink-2)] hover:text-[var(--ink)]"
+                  }`}
+                >
+                  {selectedIsRest ? "Resting ✓" : "Rest day"}
+                </button>
+                {isToday && !selectedIsRest && (
+                  <button
+                    type="button"
+                    onClick={onStartWorkoutPicker}
+                    className="px-4 py-2 rounded-full btn-electric text-xs font-semibold"
+                  >
+                    Start
+                  </button>
+                )}
+              </div>
             ) : null}
           </div>
         </div>
@@ -867,14 +937,32 @@ export function TodayTab({
                           {prs > 0 ? ` · ${prs} PR` : ""}
                         </div>
                       </div>
-                      <span
-                        className={`px-2.5 py-1 rounded-full text-[11px] font-semibold shrink-0 ${working.length > 0
-                          ? "bg-[var(--accent-bg)] text-[var(--accent)]"
-                          : "ui-subtle text-[var(--ink-3)]"
-                          }`}
-                      >
-                        {working.length > 0 ? "Logged" : "Empty"}
-                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${working.length > 0
+                            ? "bg-[var(--accent-bg)] text-[var(--accent)]"
+                            : "ui-subtle text-[var(--ink-3)]"
+                            }`}
+                        >
+                          {working.length > 0 ? "Logged" : "Empty"}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onEditWorkout(sess)}
+                          aria-label={`Edit ${sess.split_day_name}`}
+                          className="w-7 h-7 rounded-full ui-subtle text-[var(--ink-2)] hover:text-[var(--ink)] flex items-center justify-center"
+                        >
+                          <Pencil className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void onDeleteWorkout(sess)}
+                          aria-label={`Delete ${sess.split_day_name}`}
+                          className="w-7 h-7 rounded-full ui-subtle text-[var(--red)] hover:bg-[var(--red-bg)] flex items-center justify-center"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
                     </div>
                   );
                 })}
@@ -999,6 +1087,215 @@ export function TodayTab({
             </button>
           </div>
         )}
+
+        {/* Steps & Non-Gym Activity (Walk, Trek, Run, Cycle, Sport, Swim, Yoga) */}
+        <div className="pt-3 border-t border-[var(--border)] space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setStepsInput(stepsCount > 0 ? String(stepsCount) : "");
+                setStepsEditOpen((v) => !v);
+              }}
+              className="flex items-center gap-2.5 text-left min-w-0"
+            >
+              <span className="w-8 h-8 rounded-full bg-[var(--accent-bg)] text-[var(--accent)] flex items-center justify-center shrink-0">
+                <Footprints className="w-4 h-4" />
+              </span>
+              <div className="tabular-nums leading-tight min-w-0">
+                <div className="text-[11px] font-medium text-[var(--ink-3)]">
+                  Steps {stepsCount > 0 && !hideCalories ? `· ~${stepsKcal} kcal` : ""}
+                </div>
+                <div className="text-sm font-semibold text-[var(--ink)]">
+                  {stepsCount.toLocaleString()}{" "}
+                  <span className="text-xs font-normal text-[var(--ink-3)]">
+                    / {stepGoal.toLocaleString()}
+                  </span>
+                </div>
+              </div>
+            </button>
+
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                disabled={stepsCount <= 0}
+                onClick={() => onUpdateSteps(selectedDate, Math.max(0, stepsCount - 1000))}
+                aria-label="Subtract 1000 steps"
+                className="w-7 h-7 rounded-full ui-subtle text-[var(--ink-2)] flex items-center justify-center disabled:opacity-35"
+              >
+                <Minus className="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onUpdateSteps(selectedDate, stepsCount + 1000)}
+                className="px-2.5 py-1 rounded-full ui-subtle text-[11px] font-semibold text-[var(--ink)] tabular-nums"
+              >
+                +1k
+              </button>
+              <button
+                type="button"
+                onClick={() => onUpdateSteps(selectedDate, stepsCount + 2500)}
+                className="px-2.5 py-1 rounded-full ui-subtle text-[11px] font-semibold text-[var(--accent)] tabular-nums"
+              >
+                +2.5k
+              </button>
+            </div>
+          </div>
+
+          <div className="h-1.5 rounded-full bg-[var(--surface-2)] overflow-hidden">
+            <div
+              className="h-full rounded-full transition-[width] duration-300"
+              style={{
+                width: `${stepsRatio * 100}%`,
+                backgroundColor: "var(--accent)",
+              }}
+            />
+          </div>
+
+          {stepsEditOpen && (
+            <div className="flex gap-2">
+              <input
+                type="number"
+                inputMode="numeric"
+                value={stepsInput}
+                onChange={(e) => setStepsInput(e.target.value)}
+                placeholder="Exact steps from phone/watch"
+                className="flex-1 px-3 py-2 rounded-xl ui-input text-xs tabular-nums"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const val = Math.max(0, Math.min(150_000, Math.round(Number(stepsInput) || 0)));
+                  onUpdateSteps(selectedDate, val);
+                  setStepsEditOpen(false);
+                }}
+                className="px-3.5 py-2 rounded-xl btn-electric text-xs font-semibold"
+              >
+                Save
+              </button>
+            </div>
+          )}
+
+          {/* Logged outdoor / cardio activities */}
+          {activityLog.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {activityLog.map((act) => (
+                <div
+                  key={act.id}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full ui-subtle text-[11px] text-[var(--ink-2)] tabular-nums"
+                >
+                  <Mountain className="w-3 h-3 text-[var(--blue)] shrink-0" />
+                  <span className="font-semibold text-[var(--ink)]">{act.label}</span>
+                  <span>{act.minutes}m</span>
+                  {act.distance_km ? <span>· {act.distance_km} km</span> : null}
+                  {!hideCalories && act.est_kcal ? <span>· ~{act.est_kcal} kcal</span> : null}
+                  <button
+                    type="button"
+                    aria-label={`Remove ${act.label}`}
+                    onClick={() => void onDeleteActivity(selectedDate, act.id)}
+                    className="ml-0.5 text-[var(--ink-3)] hover:text-[var(--red)]"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] text-[var(--ink-3)]">
+              Walk, trek, run, sport — tracked for context only.
+            </span>
+            <button
+              type="button"
+              onClick={() => setActivityOpen((v) => !v)}
+              className="shrink-0 text-[11px] font-semibold text-[var(--blue)] flex items-center gap-1"
+            >
+              <Plus className="w-3 h-3" /> {activityOpen ? "Close" : "Log activity"}
+            </button>
+          </div>
+
+          {activityOpen && (
+            <div className="p-3 rounded-2xl ui-subtle space-y-2.5">
+              <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+                {ACTIVITY_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.kind}
+                    type="button"
+                    onClick={() => {
+                      setActivityKind(opt.kind);
+                      setActivityMin(String(opt.defaultMinutes));
+                    }}
+                    className={`shrink-0 px-2.5 py-1 rounded-full text-[11px] font-medium transition ${
+                      activityKind === opt.kind
+                        ? "bg-[var(--cta-bg)] text-[var(--cta-ink)]"
+                        : "bg-[var(--surface)] border border-[var(--border)] text-[var(--ink-2)]"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  max={1440}
+                  value={activityMin}
+                  onChange={(e) => setActivityMin(e.target.value)}
+                  placeholder="Minutes"
+                  className="px-3 py-2 rounded-xl ui-input text-xs tabular-nums"
+                />
+                {getActivityMeta(activityKind).supportsDistance ? (
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    min={0}
+                    max={500}
+                    value={activityKm}
+                    onChange={(e) => setActivityKm(e.target.value)}
+                    placeholder="km (optional)"
+                    className="px-3 py-2 rounded-xl ui-input text-xs tabular-nums"
+                  />
+                ) : (
+                  <div className="px-3 py-2 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-[11px] text-[var(--ink-3)] flex items-center tabular-nums">
+                    ~{estimateActivityKcal(activityKind, Number(activityMin) || 0, latestBodyWeightKg)} kcal
+                  </div>
+                )}
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] text-[var(--ink-2)] tabular-nums">
+                  Est. burn:{" "}
+                  <strong>
+                    ~{estimateActivityKcal(activityKind, Number(activityMin) || 0, latestBodyWeightKg)} kcal
+                  </strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const mins = Math.max(1, Math.min(1440, Math.round(Number(activityMin) || 0)));
+                    const distRaw = Number(activityKm);
+                    const dist = Number.isFinite(distRaw) && distRaw > 0 ? Math.round(distRaw * 10) / 10 : undefined;
+                    const meta = getActivityMeta(activityKind);
+                    await onAddActivity(selectedDate, {
+                      kind: activityKind,
+                      label: meta.label,
+                      minutes: mins,
+                      distance_km: dist,
+                      est_kcal: estimateActivityKcal(activityKind, mins, latestBodyWeightKg),
+                    });
+                    setActivityKm("");
+                    setActivityOpen(false);
+                  }}
+                  className="px-3.5 py-1.5 rounded-xl btn-electric text-xs font-semibold"
+                >
+                  Save
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
       </section>
 
       {/* Meals Glass Card */}
@@ -1161,13 +1458,22 @@ export function TodayTab({
                               </button>
                             ))}
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => void onDeleteMeal(meal.id)}
-                            className="text-xs font-medium text-[var(--red)] flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-[var(--red-bg)] transition-colors"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" /> Remove
-                          </button>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => void onEditMeal(meal)}
+                              className="text-xs font-medium text-[var(--ink-2)] hover:text-[var(--ink)] flex items-center gap-1 px-2 py-1 rounded-lg ui-subtle transition-colors"
+                            >
+                              <Pencil className="w-3 h-3" /> Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void onDeleteMeal(meal.id)}
+                              className="text-xs font-medium text-[var(--red)] flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-[var(--red-bg)] transition-colors"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" /> Remove
+                            </button>
+                          </div>
                         </div>
                       </div>
                     )}

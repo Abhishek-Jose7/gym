@@ -1,13 +1,19 @@
 import { describe, expect, it } from "vitest";
+import { estimateActivityKcal, estimateStepsKcal, getDailyStepGoal } from "@/lib/activity";
 import { computeAllBadges } from "@/lib/badges";
 import { createDefaultProfile } from "@/lib/defaults";
 import { buildExerciseInsight } from "@/lib/progression";
 import { evaluateMonthlyReeval, ANATOMY_CHECKIN_MUSCLES } from "@/lib/reevaluation";
 import {
   BIRYANI_BALANCE_PRESETS,
+  CURRY_BALANCE_PRESETS,
   detectBiryaniProtein,
+  detectCurryDish,
+  detectDalDish,
   getBiryaniShareBreakdown,
   recalculateBiryaniRatio,
+  recalculateCurryRatio,
+  recalculateDalThickness,
 } from "@/lib/nutrition-reference";
 import {
   computeDynamicWaterCheckpoints,
@@ -319,6 +325,28 @@ describe("Badges, Monthly Re-evaluation & Gentle Reminders", () => {
     expect(meatyBiryani.carbs_g).toBeLessThan(baseBiryani.carbs_g);
     expect(meatyBiryani.source_reference).toContain("rice");
     expect(meatyBiryani.source_reference).toContain("mutton");
+
+    // Dal thickness & curry gravy/pieces eyeball presets
+    expect(detectDalDish("Yellow Dal Tadka")).toEqual({ isMakhani: false });
+    expect(detectDalDish("Dal Makhani")).toEqual({ isMakhani: true });
+    expect(detectDalDish("Dal Khichdi")).toBeNull();
+    const thinDal = recalculateDalThickness(
+      { name: "Yellow Dal (cooked)", grams: 200, kcal: 200, protein_g: 10, carbs_g: 28, fat_g: 5 },
+      "watery"
+    );
+    const thickDal = recalculateDalThickness(thinDal, "thick");
+    expect(thickDal.kcal).toBeGreaterThan(thinDal.kcal);
+    expect(thickDal.protein_g).toBeGreaterThan(thinDal.protein_g);
+
+    expect(detectCurryDish("Chicken Curry")?.shortLabel).toBe("chicken");
+    expect(detectCurryDish("Chicken Biryani")).toBeNull();
+    const gravyHeavy = recalculateCurryRatio(
+      { name: "Chicken Curry", grams: 250, kcal: 320, protein_g: 25, carbs_g: 12, fat_g: 18 },
+      CURRY_BALANCE_PRESETS[0].share
+    );
+    const pieceHeavy = recalculateCurryRatio(gravyHeavy, CURRY_BALANCE_PRESETS[2].share);
+    expect(pieceHeavy.protein_g).toBeGreaterThan(gravyHeavy.protein_g);
+    expect(pieceHeavy.carbs_g).toBeLessThan(gravyHeavy.carbs_g);
   });
 
   it("sends meal reminder only when slot unlogged and caps water nudges politely", () => {
@@ -492,5 +520,13 @@ describe("Badges, Monthly Re-evaluation & Gentle Reminders", () => {
         nowDate: new Date("2026-12-29T22:30:00"),
       })
     ).toBe("snack");
+  });
+
+  it("estimates non-gym activity and steps burn dynamically from bodyweight", () => {
+    expect(getDailyStepGoal("cut")).toBe(10_000);
+    expect(getDailyStepGoal("recomp")).toBe(8_000);
+    expect(estimateStepsKcal(10_000, 75)).toBe(413);
+    expect(estimateActivityKcal("trek", 90, 75)).toBe(675);
+    expect(estimateActivityKcal("trek", 90, 90)).toBeGreaterThan(estimateActivityKcal("trek", 90, 75));
   });
 });

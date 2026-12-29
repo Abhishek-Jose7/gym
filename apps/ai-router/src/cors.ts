@@ -1,11 +1,20 @@
 import { parseAllowedOrigins, type Env } from "./env";
 
+const PAGES_PREVIEW_ORIGIN_RE = /^https:\/\/[a-z0-9-]+\.lockin-pwa\.pages\.dev$/i;
+
+function matchesAllowedOrigin(origin: string, env: Env): boolean {
+  const allowed = parseAllowedOrigins(env.ALLOWED_ORIGINS);
+  if (allowed.includes(origin)) return true;
+  // Allow this exact Cloudflare Pages project's ephemeral preview URLs safely
+  return PAGES_PREVIEW_ORIGIN_RE.test(origin);
+}
+
 export function buildCorsHeaders(request: Request, env: Env): Headers {
   const headers = new Headers();
   const origin = request.headers.get("Origin")?.replace(/\/+$/, "");
   const allowed = parseAllowedOrigins(env.ALLOWED_ORIGINS);
 
-  if (origin && allowed.includes(origin)) {
+  if (origin && matchesAllowedOrigin(origin, env)) {
     headers.set("Access-Control-Allow-Origin", origin);
     headers.set("Vary", "Origin");
   } else if (!origin && allowed.length > 0) {
@@ -26,8 +35,7 @@ export function isOriginAllowed(request: Request, env: Env): boolean {
   const origin = request.headers.get("Origin");
   if (!origin) return true; // Non-CORS direct request (still requires JWT)
   const normalized = origin.replace(/\/+$/, "");
-  const allowed = parseAllowedOrigins(env.ALLOWED_ORIGINS);
-  return allowed.includes(normalized);
+  return matchesAllowedOrigin(normalized, env);
 }
 
 export function jsonResponse(

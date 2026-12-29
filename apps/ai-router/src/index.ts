@@ -256,7 +256,7 @@ export default {
             imageMimeType: parsed.data.mime_type,
             secondaryImageBase64: cleanSecondaryB64,
             secondaryImageMimeType: parsed.data.secondary_mime_type ?? parsed.data.mime_type,
-            maxTokens: 1600,
+            maxTokens: 2400,
             temperature: 0.1,
             jsonMode: true,
           },

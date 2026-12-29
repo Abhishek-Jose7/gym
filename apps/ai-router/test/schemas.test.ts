@@ -64,4 +64,48 @@ describe("Schema parsing & tolerant markdown-fence extraction", () => {
     expect(timingSafeEqualStr("secret123", "secret123")).toBe(true);
     expect(timingSafeEqualStr("secret123", "secret124")).toBe(false);
   });
+
+  it("tolerates LLM nulls, synonym enums, angle aliases, and long assumptions without failing", () => {
+    const messy = JSON.stringify({
+      is_food: true,
+      image_type: "PLATE_PHOTO",
+      error_reason: null,
+      title: "Messy Gemini Response",
+      overall_confidence: "Medium",
+      clarification_question: null,
+      view_reconciliation_note: null,
+      items: [
+        {
+          name: "Shallow Fried Fish (cooked)",
+          grams: "140",
+          unit_label: null,
+          prep_state: "COOKED",
+          preparation: "shallow_fried",
+          preparation_confidence: null,
+          source_origin: null,
+          oil_added: null,
+          oil_type: "vegetable_oil",
+          oil_estimated_grams: null,
+          meat_to_rice_ratio: null,
+          source_views: ["photo_1", "angle_2"],
+          source_reference: null,
+          assumptions: ["a".repeat(250)],
+          kcal: 280,
+          protein_g: 26,
+          carbs_g: 6,
+          fat_g: 16,
+          fiber_g: null,
+          confidence: "High",
+        },
+      ],
+    });
+    const parsed = parseAndValidateJson(messy, MealAnalysisOutputSchema);
+    expect(parsed.is_food).toBe(true);
+    expect(parsed.overall_confidence).toBe("medium");
+    expect(parsed.items[0].grams).toBe(140);
+    expect(parsed.items[0].preparation).toBe("pan_fried");
+    expect(parsed.items[0].oil_type).toBe("unknown");
+    expect(parsed.items[0].source_views).toEqual(["view_1", "view_2"]);
+    expect(parsed.items[0].assumptions[0].length).toBe(180);
+  });
 });

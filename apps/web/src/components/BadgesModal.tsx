@@ -1,52 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import {
-  Calendar,
-  CheckCircle2,
-  Crown,
-  Droplets,
-  Dumbbell,
-  Flame,
-  Lock,
-  Shield,
-  Target,
-  TrendingUp,
-  Trophy,
-  Utensils,
-  X,
-  Zap,
-} from "lucide-react";
-import { BADGE_TIER_STYLES, type BadgeCategory, type BadgeIconKey, type BadgeStatus } from "@/lib/badges";
-
-function BadgeIcon({ icon, className }: { icon: BadgeIconKey; className?: string }) {
-  switch (icon) {
-    case "dumbbell":
-      return <Dumbbell className={className} />;
-    case "flame":
-      return <Flame className={className} />;
-    case "trophy":
-      return <Trophy className={className} />;
-    case "target":
-      return <Target className={className} />;
-    case "shield":
-      return <Shield className={className} />;
-    case "crown":
-      return <Crown className={className} />;
-    case "droplets":
-      return <Droplets className={className} />;
-    case "utensils":
-      return <Utensils className={className} />;
-    case "check_circle":
-      return <CheckCircle2 className={className} />;
-    case "zap":
-      return <Zap className={className} />;
-    case "trending_up":
-      return <TrendingUp className={className} />;
-    case "calendar":
-      return <Calendar className={className} />;
-  }
-}
+import { Lock, Trophy, X } from "lucide-react";
+import { BADGE_TIER_STYLES, type BadgeCategory, type BadgeStatus } from "@/lib/badges";
+import { BadgeArt } from "./BadgeArt";
 
 interface BadgesModalProps {
   open: boolean;
@@ -126,7 +83,7 @@ export function BadgesModal({ open, onClose, badges }: BadgesModalProps) {
           ))}
         </div>
 
-        <div className="flex-1 overflow-y-auto p-4 grid grid-cols-2 gap-2.5">
+        <div className="flex-1 overflow-y-auto p-4 grid grid-cols-2 gap-3">
           {visible.length === 0 ? (
             <div className="col-span-2 py-10 text-center text-xs text-[var(--ink-3)]">
               No badges earned here yet — keep logging workouts and meals!
@@ -137,36 +94,34 @@ export function BadgesModal({ open, onClose, badges }: BadgesModalProps) {
               return (
                 <div
                   key={badge.id}
-                  className="p-3 rounded-2xl ui-card flex flex-col justify-between gap-2.5"
+                  className="p-3.5 rounded-[22px] ui-card flex flex-col justify-between gap-2.5 text-center relative overflow-hidden"
                   style={{
                     borderColor: badge.unlocked ? st.border : undefined,
-                    opacity: badge.unlocked ? 1 : 0.72,
+                    opacity: badge.unlocked ? 1 : 0.78,
                   }}
                 >
-                  <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center justify-between gap-1">
                     <span
-                      className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border"
-                      style={{
-                        backgroundColor: badge.unlocked ? st.bg : "var(--surface-2)",
-                        borderColor: badge.unlocked ? st.border : "var(--border)",
-                        color: badge.unlocked ? st.color : "var(--ink-3)",
-                      }}
-                    >
-                      {badge.unlocked ? (
-                        <BadgeIcon icon={badge.icon} className="w-4 h-4" />
-                      ) : (
-                        <Lock className="w-3.5 h-3.5" />
-                      )}
-                    </span>
-                    <span
-                      className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-full"
+                      className="text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full"
                       style={{
                         backgroundColor: badge.unlocked ? st.bg : "var(--surface-2)",
                         color: badge.unlocked ? st.color : "var(--ink-3)",
                       }}
                     >
-                      {badge.unlocked ? st.label : "Locked"}
+                      {st.label}
                     </span>
+                    {!badge.unlocked && (
+                      <Lock className="w-3 h-3 text-[var(--ink-3)] shrink-0" aria-label="Locked" />
+                    )}
+                  </div>
+
+                  <div className="flex justify-center py-0.5">
+                    <BadgeArt
+                      badgeId={badge.id}
+                      tier={badge.tier}
+                      unlocked={badge.unlocked}
+                      size={74}
+                    />
                   </div>
 
                   <div>

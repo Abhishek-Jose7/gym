@@ -32,7 +32,6 @@ Return ONLY valid JSON matching this schema (no prose, no markdown fences):
       "oil_estimated_grams": null,
       "oil_included_in_reference": false,
       "natural_fat_g": 0,
-      "meat_to_rice_ratio": 0.27,
       "source_views": ["view_1"],
       "assumptions": ["Estimated edible weight from visible volume"],
       "kcal": 260,

@@ -67,7 +67,7 @@ export function analyzeMealPhoto(input: {
         : {}),
       context_hint: input.contextHint ?? "",
     },
-    22_000
+    38_000
   );
 }
 
@@ -100,7 +100,7 @@ export function ocrNutritionLabel(input: {
 }
 
 export function parseMealText(text: string): Promise<AiMealAnalysisResponse> {
-  return postToRouter<AiMealAnalysisResponse>("/api/parse-meal-text", { text }, 12_000);
+  return postToRouter<AiMealAnalysisResponse>("/api/parse-meal-text", { text }, 22_000);
 }
 
 export function correctMealItems(

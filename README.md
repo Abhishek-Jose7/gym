@@ -31,7 +31,7 @@ Dedicated **Ranks** tab featuring an interactive **Male / Female real-anatomy Fr
 - **Bodyweight-Normalized Tiers (`F → S+`):** Scores each muscle using sex- and bodyweight-adjusted estimated 1RM plus hypertrophy volume, separating measured performance from estimated/limited data.
 - **Dual Mode Body Map:** Switch between **Rank Tiers (`F → S+`)** and **Recovery Readiness (`0–100%`)**.
 - **Monthly 19-Muscle Re-Evaluation:** Unlocks dynamically when your recent sessions meet your pace (`weekly_goal_workouts × 4`, clamped `8–24`). Covers all **19 muscles** across 3 practical days (**Day A** Push & Core `7` · **Day B** Pull & Arms `6` · **Day C** Legs & Lower Back `6`) with live `X / 19 tested` tracking.
-- **Editable Lifts & Transparent Methodology:** Adjust starting calibration lifts directly, see symmetry/balance scores (`0–100`) and weak-link spotlights, and unlock **22 deterministic pre-defined badges** (earned strictly from real logs — zero fake unlocks, zero AI-generated emblems).
+- **Editable Lifts, Illustrated Badges & Transparent Methodology:** Adjust starting calibration lifts directly, see symmetry/balance scores (`0–100`) and weak-link spotlights, and unlock **22 bespoke illustrated SVG badge crests** ([`BadgeArt.tsx`](./apps/web/src/components/BadgeArt.tsx) — Bronze octagon, Silver riveted hexagon, Gold laurel shield, Platinum winged crest — earned strictly from real logs).
 
 ---
 
@@ -129,7 +129,7 @@ sequenceDiagram
 
 - **Dual-Image Reconciliation ([`multi-view.ts`](./apps/ai-router/src/multi-view.ts)):** Send up to **2 angles of the same meal in 1 request**. Matches identical items across angles using synonym-safe matching (without merging distinct proteins), checks `is_same_plate`, tracks `source_views`, preserves user-confirmed weights, and merges overlapping weights via **inverse-variance fusion** — never double-counting two photos of one plate.
 - **Item-Specific Prep & Oil Accounting ([`food-db.ts`](./apps/ai-router/src/food-db.ts), [`nutrition-math.ts`](./apps/ai-router/src/nutrition-math.ts)):** Supports `boiled`, `steamed`, `air_fried`, `deep_fried`, `pan_fried`, `grilled`, `roasted`, `baked`, `dum_cooked`, `layered_dum`, `tempered_tadka`, and `slow_cooked_gravy` per individual item — with contradiction guards (never pairs `boiled`/`steamed` with `absorbed_frying`), separate natural/packaged/absorbed oil tracking, and explicit fallback flags.
-- **Regional Indian Dishes & Biryani Eyeball Presets:** Decomposes mutton, chicken, egg, fish/prawns, and paneer biryani instead of mapping to generic fried rice. In [MealReviewSheet](./apps/web/src/components/MealReviewSheet.tsx), adjust plate balance with eyeball pills (**Mostly rice · Balanced · Extra \<protein\>**) that swap rice for protein inside the same plate size, plus an optional **Fine-tune** slider.
+- **Regional Indian Dishes & Mixed-Dish Eyeball Presets:** Decomposes mutton, chicken, egg, fish/prawns, and paneer biryani, plus **dal thickness** (*Light / watery · Homestyle · Thick / tadka*) and **curry gravy vs. pieces** (*Mostly gravy · Balanced · Extra \<protein\>*). In [MealReviewSheet](./apps/web/src/components/MealReviewSheet.tsx), adjust portions with plain-English **¼ / ½ / ¾ / All / 1½× / 2×** pills, 1-tap post-scan **comment/correction chips**, and edit any already-logged meal's items/grams/macros/slot afterward.
 - **Smart Meal-Slot Inference ([`reminders.ts`](./apps/web/src/lib/reminders.ts)):** Picks the default slot (`breakfast / lunch / dinner / snack / pre_workout / post_workout`) dynamically from your configured `meal_times` and already-logged meals (e.g., logging at 3:50 PM without lunch yet defaults to **Lunch**, not Snack). Reassign any meal slot in 1 tap both during review and inside expanded meal cards on **Today**.
 - **Separate Camera & Library Pickers + 3 Image Modes:** Auto-detects `plate_photo`, `nutrition_label`, and `order_screenshot`, gracefully rejects non-food photos (`is_food: false`), adds opaque-drink disambiguation chips, explicit `(cooked)` / `(raw/dry)` toggles, leftover scaling (`100% / 75% / 50%`), barcode lookup (`html5-qrcode` → Open Food Facts → USDA FDC → Label OCR), and a **Discard** button.
 
@@ -167,9 +167,7 @@ OLED dark default with a crisp light-mode toggle inside **Settings** (no muddy g
 Being transparent about what isn't built yet:
 - [ ] **Closed-app Web Push:** `sw.ts` already handles `push` / `notificationclick`, and foreground alerts work while open — adding VAPID keys + `pushManager.subscribe` + Cloudflare Cron will enable reminders when the app is closed.
 - [ ] **Account recovery & silent JWT refresh:** Password change, forgot-password flow, optional OAuth, and silent token refresh (tokens currently expire after `30d`).
-- [ ] **Deeper post-log editing:** Reopen saved meals to edit items/grams/macros, 5-second Undo on meal removal, edit/delete completed past workouts, and `-250ml` water adjustment.
 - [ ] **Offline JSON restore & E2E tests:** Re-import exported JSON backups on a new device without signing in, plus Playwright browser smoke tests (camera/library pickers, install banner, offline reload).
-- [ ] **Preview-origin CORS:** `ALLOWED_ORIGINS` currently allowlists `https://lockin-pwa.pages.dev` and `http://localhost:3000` only.
 
 ---
 

@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { AlertCircle } from "lucide-react";
+import { AlertCircle, Undo2 } from "lucide-react";
 import { analyzeMealPhoto } from "@/lib/ai-client";
 import { computeAllBadges } from "@/lib/badges";
 import { getStoredUser, type CloudUser } from "@/lib/cloud-auth";
@@ -52,7 +52,17 @@ import { SettingsDrawer } from "./SettingsDrawer";
 import { TodayTab, type DailyHistoryRow } from "./TodayTab";
 import { TrainTab } from "./TrainTab";
 import type { AiMacroSuggestion, AiMealItem } from "@/types/ai";
-import type { MealItem, MealLog, MealSlot, MuscleGroup, OilMode, Routine } from "@/types/db";
+import type {
+  ActivityEntry,
+  BodyMetric,
+  MealItem,
+  MealLog,
+  MealSlot,
+  MuscleGroup,
+  OilMode,
+  Routine,
+  WorkoutSession,
+} from "@/types/db";
 
 export function AppShell() {
   const [seeded, setSeeded] = useState(false);
@@ -66,7 +76,10 @@ export function AppShell() {
   const [fillMacrosOpen, setFillMacrosOpen] = useState(false);
   const [mealDraft, setMealDraft] = useState<MealDraft | null>(null);
   const [workoutMinimized, setWorkoutMinimized] = useState(false);
+  const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [undoBanner, setUndoBanner] = useState<{ label: string; onUndo: () => Promise<void> } | null>(null);
+  const undoTimerRef = useRef<number | null>(null);
   const [online, setOnline] = useState(true);
   const [cloudUser, setCloudUser] = useState<CloudUser | null>(null);
   const [authExpired, setAuthExpired] = useState(false);
@@ -92,6 +105,12 @@ export function AppShell() {
     window.setTimeout(() => {
       setToast((curr) => (curr === msg ? null : curr));
     }, 3600);
+  };
+
+  const showUndoBanner = (label: string, onUndo: () => Promise<void>) => {
+    if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
+    setUndoBanner({ label, onUndo });
+    undoTimerRef.current = window.setTimeout(() => setUndoBanner(null), 5000);
   };
 
   useEffect(() => {
@@ -682,11 +701,11 @@ export function AppShell() {
     );
   }
 
-  const ensureMetricForDate = async (logicalDate: string = today) => {
+  const ensureMetricForDate = async (logicalDate: string = today): Promise<BodyMetric> => {
     const existing = await db.body_metrics.where("logical_date").equals(logicalDate).first();
     if (existing) return existing;
     const now = new Date().toISOString();
-    const fresh = {
+    const fresh: BodyMetric = {
       id: uuidv7(),
       user_id: profile.id,
       logical_date: logicalDate,
@@ -712,14 +731,16 @@ export function AppShell() {
     return fresh;
   };
 
-  const handleAddWater = async (logicalDate: string = today) => {
+  const handleAddWater = async (logicalDate: string = today, deltaMl: number = 250) => {
     const m = await ensureMetricForDate(logicalDate);
+    const nextMl = Math.max(0, (m.water_ml ?? 0) + deltaMl);
     await db.body_metrics.update(m.id, {
-      water_ml: (m.water_ml ?? 0) + 250,
+      water_ml: nextMl,
       sync_status: "pending",
       updated_at: new Date().toISOString(),
     });
-    if (logicalDate === today) recordWaterLoggedNow();
+    if (deltaMl > 0 && logicalDate === today) recordWaterLoggedNow();
+    if (deltaMl < 0) showToast(`Removed ${Math.abs(deltaMl)} ml water.`);
   };
 
   const handleToggleCreatine = async (logicalDate: string = today) => {
@@ -740,6 +761,37 @@ export function AppShell() {
       updated_at: new Date().toISOString(),
     });
     showToast(`Logged ${displayWeight} ${profile.unit_system}.`);
+  };
+
+  const handleUpdateSteps = async (logicalDate: string, steps: number) => {
+    const m = await ensureMetricForDate(logicalDate);
+    const safeSteps = Math.max(0, Math.min(150_000, Math.round(steps)));
+    await db.body_metrics.update(m.id, {
+      steps: safeSteps,
+      sync_status: "pending",
+      updated_at: new Date().toISOString(),
+    });
+  };
+
+  const handleAddActivity = async (logicalDate: string, entry: Omit<ActivityEntry, "id">) => {
+    const m = await ensureMetricForDate(logicalDate);
+    const nextLog: ActivityEntry[] = [...(m.activity_log ?? []), { ...entry, id: uuidv7() }];
+    await db.body_metrics.update(m.id, {
+      activity_log: nextLog,
+      sync_status: "pending",
+      updated_at: new Date().toISOString(),
+    });
+    showToast(`Logged ${entry.label} (${entry.minutes} min).`);
+  };
+
+  const handleDeleteActivity = async (logicalDate: string, entryId: string) => {
+    const m = await ensureMetricForDate(logicalDate);
+    const nextLog = (m.activity_log ?? []).filter((a) => a.id !== entryId);
+    await db.body_metrics.update(m.id, {
+      activity_log: nextLog,
+      sync_status: "pending",
+      updated_at: new Date().toISOString(),
+    });
   };
 
   const handleStartRoutine = async (routine?: Routine) => {
@@ -1007,10 +1059,11 @@ export function AppShell() {
     mealSaveInFlightRef.current = true;
     try {
       const now = new Date().toISOString();
-      const mealId = uuidv7();
-      let thumbKey: string | null = null;
+      const isEditing = Boolean(payload.draft.editingMealId);
+      const mealId = payload.draft.editingMealId ?? uuidv7();
+      let thumbKey: string | null = payload.draft.existingThumbKey ?? null;
 
-      if (payload.draft.thumbDataUrl) {
+      if (!isEditing && payload.draft.thumbDataUrl) {
         thumbKey = `meal-thumb-${mealId}`;
         await db.local_blobs.put({
           key: thumbKey,
@@ -1038,11 +1091,31 @@ export function AppShell() {
         fiber_g: sum.fib,
       });
 
-      const dup = findRecentDuplicateMeal(mealLogs, {
-        total_kcal: clamped.total_kcal,
-        protein_g: clamped.protein_g,
-        title: payload.draft.title,
-      });
+      const dup = isEditing
+        ? null
+        : findRecentDuplicateMeal(mealLogs, {
+            total_kcal: clamped.total_kcal,
+            protein_g: clamped.protein_g,
+            title: payload.draft.title,
+          });
+
+      if (isEditing) {
+        const oldItems = await db.meal_items
+          .where("meal_log_id")
+          .equals(mealId)
+          .filter((i) => !i.deleted_at)
+          .toArray();
+        if (oldItems.length > 0) {
+          await db.meal_items.bulkPut(
+            oldItems.map((old) => ({
+              ...old,
+              deleted_at: now,
+              sync_status: "pending" as const,
+              updated_at: now,
+            }))
+          );
+        }
+      }
 
       const mealItemRows = payload.items.map((it) => ({
         id: uuidv7(),
@@ -1070,7 +1143,7 @@ export function AppShell() {
           id: mealId,
           user_id: profile.id,
           logical_date: payload.draft.logicalDate,
-          logged_at: now,
+          logged_at: isEditing && payload.draft.existingLoggedAt ? payload.draft.existingLoggedAt : now,
           meal_slot: payload.draft.meal_slot,
           source: payload.draft.source,
           title: payload.draft.title,
@@ -1107,9 +1180,11 @@ export function AppShell() {
       broadcastDataChange("meal_saved");
       setMealDraft(null);
       showToast(
-        dup
-          ? `Logged ${payload.draft.title} (heads up: identical-macro meal logged <5m ago — delete if accidental).`
-          : `Logged ${payload.draft.title} (${clamped.total_kcal} kcal).`
+        isEditing
+          ? `Updated ${payload.draft.title} (${clamped.total_kcal} kcal).`
+          : dup
+            ? `Logged ${payload.draft.title} (heads up: identical-macro meal logged <5m ago — remove if accidental).`
+            : `Logged ${payload.draft.title} (${clamped.total_kcal} kcal).`
       );
     } finally {
       mealSaveInFlightRef.current = false;
@@ -1262,10 +1337,12 @@ export function AppShell() {
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : "offline";
-      if (/MISSING_BEARER_TOKEN|INVALID_TOKEN|UNAUTHORIZED/i.test(msg)) {
-        showToast("Please sign in from Settings to scan saved meals.");
+      if (/MISSING_BEARER_TOKEN|INVALID_TOKEN|INVALID_JWT|JWT_EXPIRED|UNAUTHORIZED/i.test(msg)) {
+        showToast("Please sign in again from Settings to scan saved meals.");
       } else if (msg === "API_NOT_CONFIGURED") {
         showToast("Meal scanning service isn't reachable in this build. Please refresh the app.");
+      } else if (msg === "OFFLINE") {
+        showToast("You're offline — reconnect and tap Retry.");
       } else {
         showToast(`Still unable to scan: ${msg}`);
       }
@@ -1273,8 +1350,101 @@ export function AppShell() {
   };
 
   const handleDeleteMeal = async (mealId: string) => {
+    const existing = mealLogs.find((m) => m.id === mealId);
     const now = new Date().toISOString();
     await db.meal_logs.update(mealId, { deleted_at: now, sync_status: "pending", updated_at: now });
+    showUndoBanner(`Removed ${existing?.title || "meal"}`, async () => {
+      await db.meal_logs.update(mealId, {
+        deleted_at: null,
+        sync_status: "pending",
+        updated_at: new Date().toISOString(),
+      });
+      broadcastDataChange("meal_saved");
+    });
+  };
+
+  const handleEditMeal = async (meal: MealLog) => {
+    const rows = await db.meal_items
+      .where("meal_log_id")
+      .equals(meal.id)
+      .filter((i) => !i.deleted_at)
+      .toArray();
+    const thumbBlob = meal.local_thumb_blob_key
+      ? await db.local_blobs.get(meal.local_thumb_blob_key)
+      : undefined;
+    const draftItems: AiMealItem[] =
+      rows.length > 0
+        ? rows.map((r) => ({
+            name: r.name,
+            grams: r.grams,
+            unit_label: r.unit_label || `${Math.round(r.grams)}g`,
+            kcal: r.kcal,
+            protein_g: r.protein_g,
+            carbs_g: r.carbs_g,
+            fat_g: r.fat_g,
+            fiber_g: r.fiber_g ?? 0,
+            confidence: r.confidence ?? "medium",
+            prep_state: r.prep_state ?? "cooked",
+            is_hidden_calorie: r.is_hidden_calorie,
+          }))
+        : [
+            {
+              name: meal.title,
+              grams: 100,
+              unit_label: "1 serving",
+              kcal: meal.total_kcal,
+              protein_g: meal.protein_g,
+              carbs_g: meal.carbs_g,
+              fat_g: meal.fat_g,
+              fiber_g: meal.fiber_g ?? 0,
+              confidence: meal.ai_confidence ?? "medium",
+              prep_state: "cooked",
+              is_hidden_calorie: false,
+            },
+          ];
+    setMealDraft({
+      title: meal.title,
+      meal_slot: meal.meal_slot,
+      source: meal.source === "pending_ai" ? "manual" : meal.source,
+      ai_confidence: meal.ai_confidence,
+      imageType: meal.detected_image_type ?? undefined,
+      items: draftItems,
+      thumbDataUrl: thumbBlob?.data_url ?? null,
+      logicalDate: meal.logical_date,
+      editingMealId: meal.id,
+      existingThumbKey: meal.local_thumb_blob_key,
+      existingLoggedAt: meal.logged_at,
+    });
+  };
+
+  const handleDeleteWorkout = async (sess: WorkoutSession) => {
+    const now = new Date().toISOString();
+    const sessSets = await db.workout_sets
+      .where("session_id")
+      .equals(sess.id)
+      .filter((s) => !s.deleted_at)
+      .toArray();
+    await Promise.all([
+      db.workout_sessions.update(sess.id, { deleted_at: now, sync_status: "pending", updated_at: now }),
+      sessSets.length > 0
+        ? db.workout_sets.bulkPut(
+            sessSets.map((s) => ({ ...s, deleted_at: now, sync_status: "pending" as const, updated_at: now }))
+          )
+        : Promise.resolve(),
+    ]);
+    const setIds = sessSets.map((s) => s.id);
+    showUndoBanner(`Removed ${sess.split_day_name}`, async () => {
+      const undoNow = new Date().toISOString();
+      await db.workout_sessions.update(sess.id, { deleted_at: null, sync_status: "pending", updated_at: undoNow });
+      if (setIds.length > 0) {
+        await Promise.all(
+          setIds.map((id) =>
+            db.workout_sets.update(id, { deleted_at: null, sync_status: "pending", updated_at: undoNow })
+          )
+        );
+      }
+      broadcastDataChange("workout_saved");
+    });
   };
 
   const handleUpdateMealSlot = async (meal: MealLog, nextSlot: MealSlot) => {
@@ -1372,9 +1542,12 @@ export function AppShell() {
           swUpdateReady={swUpdateReady}
           onReloadSw={handleReloadSw}
           onOpenSettings={() => setSettingsOpen(true)}
-          onAddWater={(d) => void handleAddWater(d)}
+          onAddWater={(d, delta) => void handleAddWater(d, delta)}
           onToggleCreatine={(d) => void handleToggleCreatine(d)}
           onQuickWeighIn={(w, d) => void handleQuickWeighIn(w, d)}
+          onUpdateSteps={(d, s) => void handleUpdateSteps(d, s)}
+          onAddActivity={handleAddActivity}
+          onDeleteActivity={handleDeleteActivity}
           onStartWorkoutPicker={() => {
             if (activeSession) setWorkoutMinimized(false);
             else setDayPickerOpen(true);
@@ -1387,8 +1560,11 @@ export function AppShell() {
           onOpenFillMacros={() => setFillMacrosOpen(true)}
           onRetryPendingMeal={handleRetryPendingMeal}
           onDeleteMeal={handleDeleteMeal}
+          onEditMeal={handleEditMeal}
           onUpdateMealSlot={handleUpdateMealSlot}
           onScaleMealFinished={handleScaleMealFinished}
+          onEditWorkout={(sess) => setEditingSessionId(sess.id)}
+          onDeleteWorkout={handleDeleteWorkout}
           onToggleFastingDay={handleToggleFastingDay}
           onToggleRestDay={handleToggleRestDay}
           onRelogStaple={(st) => handleRelogStaple(st, selectedDate)}
@@ -1485,24 +1661,40 @@ export function AppShell() {
         />
       )}
 
-      {/* Minimizable Active Workout Sheet / Mini-Bar */}
-      {activeSession && (
-        <ActiveWorkoutSheet
-          session={activeSession}
-          sessionSets={activeSessionSets}
-          allHistoricalSets={allSets}
-          exercises={exercises}
-          profile={profile}
-          recovery={recovery}
-          latestBodyWeightKg={latestBodyWeightKg}
-          allBadges={allBadges}
-          minimized={workoutMinimized}
-          onMinimize={() => setWorkoutMinimized(true)}
-          onExpand={() => setWorkoutMinimized(false)}
-          onFinished={(s) => showToast(`Saved ${s.name}: ${s.completedSets} sets, ${s.prs} PRs!`)}
-          onStatusMessage={showToast}
-        />
-      )}
+      {/* Minimizable Active Workout Sheet / Past Workout Editor */}
+      {(() => {
+        const pastSess = editingSessionId ? sessions.find((s) => s.id === editingSessionId && !s.deleted_at) : undefined;
+        const targetSess = pastSess ?? activeSession;
+        if (!targetSess) return null;
+        const targetSets = pastSess
+          ? allSets.filter((s) => s.session_id === pastSess.id && !s.deleted_at)
+          : activeSessionSets;
+        return (
+          <ActiveWorkoutSheet
+            session={targetSess}
+            sessionSets={targetSets}
+            allHistoricalSets={allSets}
+            exercises={exercises}
+            profile={profile}
+            recovery={recovery}
+            latestBodyWeightKg={latestBodyWeightKg}
+            allBadges={allBadges}
+            minimized={pastSess ? false : workoutMinimized}
+            isEditingPast={Boolean(pastSess)}
+            onMinimize={() => (pastSess ? setEditingSessionId(null) : setWorkoutMinimized(true))}
+            onExpand={() => setWorkoutMinimized(false)}
+            onFinished={(s) => {
+              if (pastSess) {
+                setEditingSessionId(null);
+                showToast(`Updated ${s.name}: ${s.completedSets} sets.`);
+              } else {
+                showToast(`Saved ${s.name}: ${s.completedSets} sets, ${s.prs} PRs!`);
+              }
+            }}
+            onStatusMessage={showToast}
+          />
+        );
+      })()}
 
       {/* 5-Tab Pure Glass Dock + Contextual Explicit Action Pill */}
       <BottomNav
@@ -1643,6 +1835,29 @@ export function AppShell() {
       {installModalEl}
 
       {/* Non-intrusive toast */}
+      {undoBanner && (
+        <div
+          className="fixed inset-x-4 z-50 flex justify-center"
+          style={{ bottom: "calc(78px + env(safe-area-inset-bottom, 0px))" }}
+        >
+          <div className="px-4 py-2.5 rounded-2xl ui-sheet border border-[var(--border-strong)] flex items-center gap-3 text-xs font-semibold shadow-xl">
+            <span className="truncate max-w-[200px]">{undoBanner.label}</span>
+            <button
+              type="button"
+              onClick={() => {
+                const fn = undoBanner.onUndo;
+                setUndoBanner(null);
+                if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
+                void fn();
+              }}
+              className="text-[var(--accent)] font-bold flex items-center gap-1 shrink-0"
+            >
+              <Undo2 className="w-3.5 h-3.5" /> Undo
+            </button>
+          </div>
+        </div>
+      )}
+
       {toast && (
         <div
           className="fixed inset-x-4 z-50 flex justify-center pointer-events-none"
