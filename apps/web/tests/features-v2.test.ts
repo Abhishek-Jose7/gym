@@ -368,6 +368,7 @@ describe("Badges, Monthly Re-evaluation & Gentle Reminders", () => {
     });
     expect(mealDue?.kind).toBe("meal");
     expect(mealDue?.title).toBe("Lunch time");
+    expect(mealDue?.tag).toBe("lockin-meal-lunch");
 
     // Skips if user already logged lunch
     const loggedLunch: MealLog = {

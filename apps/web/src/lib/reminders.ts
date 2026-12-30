@@ -22,6 +22,7 @@ export interface MealTimeSlot {
 
 export interface DueReminder {
   key: string; // unique per day & slot so it fires once only
+  tag: string; // unified OS notification tag matching Web Push sender
   kind: "meal" | "water";
   title: string;
   body: string;
@@ -228,9 +229,10 @@ export function evaluateDueReminder(input: {
 
       return {
         key,
+        tag: `lockin-meal-${slot.id}`,
         kind: "meal",
         title: `${slot.label} time`,
-        body: "Remember to eat or snap a quick photo to keep today's log up to date.",
+        body: "Tap to snap or log your meal so your day stays on track.",
       };
     }
   }
@@ -256,6 +258,7 @@ export function evaluateDueReminder(input: {
           const leftL = Math.max(0.25, (waterGoal - input.todayWaterMl) / 1000).toFixed(1);
           return {
             key,
+            tag: "lockin-water",
             kind: "water",
             title: "Hydration check",
             body: `Grab a glass of water (~${leftL} L left today).`,
@@ -282,13 +285,13 @@ export async function dispatchLocalNotification(
         await reg.showNotification(title, {
           body,
           tag,
-          icon: "/icons/icon-192.png",
-          badge: "/icons/icon-192.png",
+          icon: "/icons/icon-192.png?v=2",
+          badge: "/icons/icon-192.png?v=2",
         });
         return "os";
       }
     }
-    new Notification(title, { body, tag, icon: "/icons/icon-192.png" });
+    new Notification(title, { body, tag, icon: "/icons/icon-192.png?v=2" });
     return "os";
   } catch {
     return "fallback";

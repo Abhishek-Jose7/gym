@@ -4,9 +4,13 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
+  Camera,
   Check,
   Dumbbell,
+  ShieldCheck,
+  Trophy,
   Upload,
+  WifiOff,
 } from "lucide-react";
 import {
   CALIBRATION_GROUPS,
@@ -429,23 +433,21 @@ export function OnboardingModal({
       {/* Step Body */}
       <div className="flex-1 overflow-y-auto px-5 py-4 max-w-lg w-full mx-auto space-y-5">
         {step === 0 && (
-          <div className="pt-safe flex flex-col justify-center min-h-[82vh] py-6">
-            <div className="w-full max-w-sm mx-auto space-y-7">
-              <div className="text-center space-y-3">
-                <div className="mx-auto w-16 h-16 rounded-[20px] bg-[var(--surface)] border border-[var(--border)] flex items-center justify-center">
-                  <LockinLogo size={38} className="text-[var(--ink)]" />
+          <div className="pt-safe pb-8">
+            <div className="w-full max-w-sm mx-auto space-y-6 py-5">
+              <div className="text-center space-y-2.5">
+                <div className="mx-auto w-14 h-14 rounded-[18px] bg-[var(--surface)] border border-[var(--border)] flex items-center justify-center">
+                  <LockinLogo size={34} className="text-[var(--ink)]" />
                 </div>
                 <div className="space-y-1">
                   <p className="text-[11px] font-semibold tracking-[0.28em] uppercase text-[var(--ink-3)]">
                     LOCKIN
                   </p>
-                  <h1 className="text-[26px] font-bold tracking-tight">
-                    {authMode === "login" ? "Welcome back" : "Create account"}
+                  <h1 className="text-[24px] font-bold tracking-tight">
+                    Offline gym log &amp; meal scanner
                   </h1>
                   <p className="text-xs text-[var(--ink-2)] leading-relaxed max-w-[280px] mx-auto">
-                    {authMode === "login"
-                      ? "Sign in to sync your workouts, meals, and strength ranks."
-                      : "Keep your logs synced across devices, offline or online."}
+                    Track workouts, Indian &amp; everyday meals, and 19-muscle strength ranks. Free, zero ads.
                   </p>
                 </div>
               </div>
@@ -524,6 +526,121 @@ export function OnboardingModal({
                   Terms
                 </a>
               </p>
+
+              {/* Visual Showcase Strip for cold visitors (below sign-in card) */}
+              <div className="pt-4 space-y-3 border-t border-[var(--border)]">
+                <div className="flex items-center justify-between px-0.5">
+                  <span className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--ink-3)]">
+                    What&apos;s inside
+                  </span>
+                  <span className="text-[10px] text-[var(--ink-3)]">Preview</span>
+                </div>
+
+                {/* Strength Ranks mini showcase */}
+                <div className="p-4 rounded-[22px] ui-card space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="w-7 h-7 rounded-full ui-subtle flex items-center justify-center text-[var(--accent)] shrink-0">
+                        <Dumbbell className="w-3.5 h-3.5" />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold">19-Muscle Strength Ranks</div>
+                        <div className="text-[10px] text-[var(--ink-3)] truncate">
+                          Updates automatically from your real lifts
+                        </div>
+                      </div>
+                    </div>
+                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full ui-subtle text-[var(--ink-2)] shrink-0">
+                      F → S+
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-8 gap-1 text-center text-[10px] font-bold tabular-nums">
+                    {(
+                      [
+                        ["F", "#6B7280"],
+                        ["E", "#8B5CF6"],
+                        ["D", "#3B82F6"],
+                        ["C", "#06B6D4"],
+                        ["B", "#10B981"],
+                        ["A", "#84CC16"],
+                        ["S", "#F59E0B"],
+                        ["S+", "#EF4444"],
+                      ] as const
+                    ).map(([tier, color]) => (
+                      <div
+                        key={tier}
+                        className="py-1 rounded-lg bg-[var(--surface-2)] border border-[var(--border)]"
+                        style={{ color }}
+                      >
+                        {tier}
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 text-[10px] text-[var(--ink-2)]">
+                    <span className="px-2 py-0.5 rounded-full ui-subtle">Upper / Mid / Lower Chest</span>
+                    <span className="px-2 py-0.5 rounded-full ui-subtle">Front / Side / Rear Delts</span>
+                    <span className="px-2 py-0.5 rounded-full ui-subtle">Measured vs Est.</span>
+                  </div>
+                </div>
+
+                {/* 2-column compact cards: Photo-to-Macros + Offline Logger */}
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="p-3.5 rounded-[20px] ui-card space-y-2">
+                    <span className="w-7 h-7 rounded-full ui-subtle flex items-center justify-center text-[var(--amber)]">
+                      <Camera className="w-3.5 h-3.5" />
+                    </span>
+                    <div className="space-y-1">
+                      <div className="text-xs font-semibold leading-tight">Plate-to-Macros</div>
+                      <p className="text-[11px] text-[var(--ink-3)] leading-snug">
+                        Snap 1–2 angles, barcode, or type meals. Built for dal, biryani, oil &amp; everyday food.
+                      </p>
+                    </div>
+                    <div className="text-[10px] text-[var(--ink-2)] pt-0.5 border-t border-[var(--border)]">
+                      All values labeled estimated
+                    </div>
+                  </div>
+
+                  <div className="p-3.5 rounded-[20px] ui-card space-y-2">
+                    <span className="w-7 h-7 rounded-full ui-subtle flex items-center justify-center text-[var(--blue)]">
+                      <WifiOff className="w-3.5 h-3.5" />
+                    </span>
+                    <div className="space-y-1">
+                      <div className="text-xs font-semibold leading-tight">Offline Gym Log</div>
+                      <p className="text-[11px] text-[var(--ink-3)] leading-snug">
+                        Works with zero signal in basement gyms. PR tracking, rest timers &amp; rest/away days.
+                      </p>
+                    </div>
+                    <div className="text-[10px] text-[var(--ink-2)] pt-0.5 border-t border-[var(--border)]">
+                      Syncs when back online
+                    </div>
+                  </div>
+                </div>
+
+                {/* Badges & Share Cards + Private Photos */}
+                <div className="p-3.5 rounded-[20px] ui-card flex items-start gap-3">
+                  <span className="w-7 h-7 rounded-full ui-subtle flex items-center justify-center text-[var(--amber)] shrink-0 mt-0.5">
+                    <Trophy className="w-3.5 h-3.5" />
+                  </span>
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="text-xs font-semibold">Badges &amp; &ldquo;LOCKED IN&rdquo; Story Cards</div>
+                    <p className="text-[11px] text-[var(--ink-3)] leading-snug">
+                      Log steps, distance, treks, or import Strava screenshots and share clean 9:16 cards.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded-[20px] ui-card flex items-start gap-3">
+                  <span className="w-7 h-7 rounded-full ui-subtle flex items-center justify-center text-[var(--accent)] shrink-0 mt-0.5">
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                  </span>
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="text-xs font-semibold">Private &amp; Installable</div>
+                    <p className="text-[11px] text-[var(--ink-3)] leading-snug">
+                      Progress photos stay encrypted on your own phone only. Zero ads. Install on Android or iOS.
+                    </p>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         )}

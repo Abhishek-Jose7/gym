@@ -15,6 +15,7 @@ import {
 } from "@/lib/device-guards";
 import { clampMealTotals, findRecentDuplicateMeal, scaleMealFinishedPct } from "@/lib/food-utils";
 import { computeConsistencySummary } from "@/lib/habits";
+import { getExistingPushSubscription } from "@/lib/push-client";
 import {
   dismissInstallPromptForSession,
   isInstallPromptDismissed,
@@ -689,20 +690,32 @@ export function AppShell() {
   useEffect(() => {
     if (!profile?.onboarding_complete) return;
     if (!profile.meal_reminders_enabled && !profile.water_reminders_enabled) return;
+    let cancelled = false;
+    let checking = false;
     const runCheck = async () => {
-      const dateKey = toLogicalDate();
-      const due = evaluateDueReminder({
-        profile,
-        todayMeals,
-        todayWaterMl,
-        sentKeys: getSentReminderKeys(dateKey),
-        bodyWeightKg: latestBodyWeightKg,
-      });
-      if (!due) return;
-      markReminderSent(dateKey, due.key);
-      const sentMode = await dispatchLocalNotification(due.title, due.body, due.key);
-      if (sentMode === "fallback") {
-        showToast(`${due.title} — ${due.body}`);
+      if (checking || cancelled) return;
+      checking = true;
+      try {
+        // When Web Push is subscribed on this device, the server Cron is the single sender.
+        const activePush = await getExistingPushSubscription();
+        if (cancelled || activePush) return;
+
+        const dateKey = toLogicalDate();
+        const due = evaluateDueReminder({
+          profile,
+          todayMeals,
+          todayWaterMl,
+          sentKeys: getSentReminderKeys(dateKey),
+          bodyWeightKg: latestBodyWeightKg,
+        });
+        if (!due || cancelled) return;
+        markReminderSent(dateKey, due.key);
+        const sentMode = await dispatchLocalNotification(due.title, due.body, due.tag);
+        if (sentMode === "fallback") {
+          showToast(`${due.title} — ${due.body}`);
+        }
+      } finally {
+        checking = false;
       }
     };
     void runCheck();
@@ -712,10 +725,11 @@ export function AppShell() {
     };
     document.addEventListener("visibilitychange", onVis);
     return () => {
+      cancelled = true;
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVis);
     };
-  }, [profile, todayMeals, todayWaterMl]);
+  }, [profile, todayMeals, todayWaterMl, latestBodyWeightKg]);
 
   const recentFoods = useMemo(
     () => Array.from(new Set(mealLogs.slice(-25).map((m) => m.title))).slice(0, 15),

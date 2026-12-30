@@ -39,7 +39,7 @@ self.addEventListener("message", (event) => {
 
 // PRD Section 8.2 (iOS Web Push strictness): every push payload must show a visible notification.
 self.addEventListener("push", (event) => {
-  let payload: { title?: string; body?: string } = {};
+  let payload: { title?: string; body?: string; tag?: string } = {};
   try {
     payload = event.data?.json() ?? {};
   } catch {
@@ -48,9 +48,9 @@ self.addEventListener("push", (event) => {
   event.waitUntil(
     self.registration.showNotification(payload.title || "LOCKIN", {
       body: payload.body || "Rest timer finished.",
-      icon: "/icons/icon-192.png",
-      badge: "/icons/icon-192.png",
-      tag: "lockin-rest-timer",
+      icon: "/icons/icon-192.png?v=2",
+      badge: "/icons/icon-192.png?v=2",
+      tag: payload.tag || "lockin-alert",
     })
   );
 });

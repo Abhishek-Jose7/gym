@@ -44,7 +44,8 @@ export async function getPushServerStatus(): Promise<{ configured: boolean; publ
 export async function getExistingPushSubscription(): Promise<PushSubscription | null> {
   if (!isWebPushSupported()) return null;
   try {
-    const reg = await navigator.serviceWorker.ready;
+    const reg = await navigator.serviceWorker.getRegistration();
+    if (!reg?.pushManager) return null;
     return await reg.pushManager.getSubscription();
   } catch {
     return null;
